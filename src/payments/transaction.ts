@@ -1,5 +1,7 @@
+export type PaymentBank = "MBBANK" | "VCBBANK";
+
 export interface PaymentTransaction {
-    bank: "MBBANK";
+    bank: PaymentBank;
     transactionId: string;
     recipientAccount: string;
     amountVnd: number;

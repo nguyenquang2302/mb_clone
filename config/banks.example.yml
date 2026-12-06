@@ -15,7 +15,17 @@ gateways:
 
   vcb_bank_1:
     type: VCBBANK
+    source: file
     enabled: false
+    accountEnv: CICI_VCB_ACCOUNT_NUMBER
+    webhook: cici_vcb
+    telegram: telegram_staff
+    discord: discord_staff
+    outputs:
+      console: true
+      webhook: false
+      telegram: false
+      discord: false
 
   tp_bank_1:
     type: TPBANK
@@ -25,6 +35,9 @@ webhooks:
   cici_mb:
     urlEnv: CICI_MB_PAYMENT_URL
     tokenEnv: CICI_MB_PAYMENT_TOKEN
+  cici_vcb:
+    urlEnv: CICI_VCB_PAYMENT_URL
+    tokenEnv: CICI_VCB_PAYMENT_TOKEN
 
 bots:
   telegram_staff:

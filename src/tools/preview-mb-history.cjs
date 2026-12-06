@@ -24,26 +24,28 @@ function isRecord(value) {
 
 /**
  * @param {string} path
+ * @param {boolean} [vcb]
  * @returns {readonly Record<string, unknown>[]}
  */
-function readHistory(path) {
+function readHistory(path, vcb = false) {
     let source;
     try {
         source = readFileSync(path, "utf8");
     } catch {
-        throw new Error("Không đọc được file lịch sử MB. Kiểm tra đường dẫn và quyền đọc.");
+        throw new Error("Không đọc được file lịch sử giao dịch. Kiểm tra đường dẫn và quyền đọc.");
     }
 
     let data;
     try {
         data = JSON.parse(source.replace(/^\uFEFF/, ""));
     } catch {
-        throw new Error("File lịch sử MB cần là JSON hợp lệ.");
+        throw new Error("File lịch sử cần là JSON hợp lệ.");
     }
 
-    const rows = isRecord(data) ? data.transactions : data;
+    const rows = isRecord(data) ? (vcb && Object.hasOwn(data, "payments") ? data.payments : data.transactions) : data;
     if (!Array.isArray(rows)) {
-        throw new Error('Cần mảng giao dịch JSON hoặc đối tượng có trường "transactions" là mảng.');
+        throw new Error(vcb ? 'Cần mảng VCB hoặc đối tượng chứa mảng "transactions" hay "payments".' :
+            'Cần mảng giao dịch JSON hoặc đối tượng có trường "transactions" là mảng.');
     }
     rows.forEach((row, index) => {
         if (!isRecord(row)) throw new Error(`Giao dịch số ${index + 1} cần là đối tượng JSON.`);

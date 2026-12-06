@@ -6,10 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { normalizeMbPayment } from "../src/banks/mb/payment";
-import { loadMbDeliveryConfig, loadMbHistoryOutputs } from "../src/config/banks";
+import { normalizeVcbPayment } from "../src/banks/vcb/payment";
+import { loadMbDeliveryConfig, loadMbHistoryOutputs, loadNamedHistoryGateway } from "../src/config/banks";
 import { loadPaymentEnvironment } from "../src/config/environment";
 import { botReceiptKey, openBotReceipts } from "../src/delivery/bot-receipts";
-import { sendMbHistoryWebhook, sendPaymentToCiCi } from "../src/delivery/cici";
+import { sendHistoryWebhook, sendPaymentToCiCi } from "../src/delivery/cici";
 
 const env = {
     CICI_MB_ACCOUNT_NUMBER: "000123456789",
@@ -220,7 +221,7 @@ webhooks:
     const { webhook } = loadMbHistoryOutputs(dir, { CICI_BANK_CONFIG_PATH: path });
     const payment = normalizeMbPayment(fixture);
     assert.ok(webhook && payment);
-    assert.equal(await sendMbHistoryWebhook(payment, webhook), true);
+    assert.equal(await sendHistoryWebhook(payment, webhook), true);
     assert.deepEqual(requests, [{
         url: "/custom/receiver?source=mb",
         authorization: undefined,
@@ -312,4 +313,66 @@ bots:
     assert.equal(missingToken?.endpoint.href, env.CICI_MB_PAYMENT_URL);
     assert.equal(missingToken?.bots, undefined);
     assert.match(missingToken?.botConfigError ?? "", /Thiếu biến môi trường D_TOKEN/);
+});
+
+test("normalizes VCB history with Payment Service reference and Vietnam posting time", () => {
+    const row = {
+        CD: "+", Reference: "VCB-FIXTURE", Amount: "10,500.00", Description: "VCB TEST",
+        PostingDate: "2026-12-06", PostingTime: "003000", curCode: "VND",
+    };
+    assert.deepEqual(normalizeVcbPayment(row, "000123456789"), {
+        bank: "VCBBANK",
+        transactionId: "vcbbank-VCB-FIXTURE",
+        recipientAccount: "000123456789",
+        amountVnd: 10500,
+        content: "VCB TEST",
+        sourceDate: "2026-12-05T17:30:00.000Z",
+    });
+
+    for (const fields of [
+        { CD: "-" }, { Amount: "15,00" }, { Amount: "1500.5" }, { curCode: "USD" },
+        { PostingDate: "2026-11-31" }, { PostingTime: "250000" }, { accountNumber: "000123456780" },
+    ]) {
+        assert.equal(normalizeVcbPayment({ ...row, ...fields }, "000123456789"), null);
+    }
+});
+
+test("accepts normalized VCB exports and keeps their transaction ID", () => {
+    const row = {
+        gate: "VCBBANK", transaction_id: "vcbbank-OLD-01", account_receiver: "000123456789",
+        amount: 80000, content: "VCB EXPORT", date: "2026-12-06T10:30:00+07:00",
+    };
+    assert.equal(normalizeVcbPayment(row)?.transactionId, row.transaction_id);
+    assert.equal(normalizeVcbPayment(row)?.sourceDate, "2026-12-06T03:30:00.000Z");
+    assert.equal(normalizeVcbPayment({ ...row, gate: "MBBANK" }), null);
+    assert.equal(normalizeVcbPayment({ ...row, amount: -80000 }), null);
+    assert.equal(normalizeVcbPayment({ ...row, date: "2026-12-06T10:30:00" }), null);
+    assert.equal(normalizeVcbPayment(row, "000123456780"), null);
+});
+
+test("selects a VCB file gateway alongside the MB worker without resolving disabled outputs", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "vcb-file-config-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "banks.yml");
+    writeFileSync(path, `
+outputs: {console: false, webhook: true}
+gateways:
+  mb: {type: MBBANK, enabled: true, accountEnv: CICI_MB_ACCOUNT_NUMBER, webhook: mb}
+  vcb:
+    type: VCBBANK
+    source: file
+    enabled: true
+    accountEnv: VCB_ACCOUNT
+    webhook: vcb
+    outputs: {console: true, webhook: false}
+webhooks:
+  mb: {urlEnv: CICI_MB_PAYMENT_URL, tokenEnv: CICI_MB_PAYMENT_TOKEN}
+  vcb: {urlEnv: MISSING_VCB_URL, tokenEnv: MISSING_VCB_TOKEN}
+`);
+    const variables = { ...env, CICI_BANK_CONFIG_PATH: path, VCB_ACCOUNT: "000123456789" };
+    assert.equal(loadMbDeliveryConfig(variables, dir)?.accountNumber, env.CICI_MB_ACCOUNT_NUMBER);
+    assert.deepEqual(loadNamedHistoryGateway("vcb", dir, variables), {
+        bank: "VCBBANK", console: true, accountNumber: "000123456789",
+    });
+    assert.throws(() => loadNamedHistoryGateway("missing", dir, variables), /gateways/);
 });

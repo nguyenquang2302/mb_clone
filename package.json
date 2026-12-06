@@ -12,7 +12,7 @@
     "test-local": "nodemon src/Test.local.ts",
     "test:payments": "node --require ts-node/register --test tests/payment-delivery.test.ts",
     "preview:mb": "node src/tools/preview-mb-history.cjs",
-    "process:mb": "node --require ts-node/register src/tools/process-mb-history.ts"
+    "process:mb": "node --require ts-node/register src/tools/process-history.ts"
   },
   "repository": {
     "type": "git",

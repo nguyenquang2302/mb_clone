@@ -2,15 +2,16 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
 import type { BotDeliveryConfig, DiscordTarget, TelegramTarget } from "../delivery/bots";
+import type { PaymentBank } from "../payments/transaction";
 import { loadPaymentEnvironment, projectDirectory } from "./environment";
 
-export interface MbWebhookTarget {
+export interface HistoryWebhookTarget {
     endpoint: URL;
     accountNumber?: string;
     token?: string;
 }
 
-export interface MbDeliveryConfig extends MbWebhookTarget {
+export interface MbDeliveryConfig extends HistoryWebhookTarget {
     accountNumber: string;
     token: string;
 }
@@ -115,7 +116,8 @@ function activeMbGateway(config: Record<string, unknown>) {
         }
         return gateway;
     });
-    const enabled = gateways.filter(gateway => gateway.enabled === true);
+    const enabled = gateways.filter(gateway => gateway.enabled === true &&
+        !(gateway.type === "VCBBANK" && gateway.source === "file"));
     if (enabled.length === 0) return null;
     if (enabled.length !== 1 || enabled[0].type !== "MBBANK") {
         throw new Error("Worker phiên bản này hỗ trợ một gateway MBBANK đang bật.");
@@ -168,8 +170,15 @@ export function loadMbDeliveryConfig(env?: NodeJS.ProcessEnv, workingDirectory =
     }
 }
 
-function historyWebhook(env: NodeJS.ProcessEnv, gateway: Record<string, unknown>,
-    webhook: Record<string, unknown>): MbWebhookTarget {
+function historyAccount(env: NodeJS.ProcessEnv, gateway: Record<string, unknown>): string | undefined {
+    if (gateway.accountEnv === undefined) return;
+    const account = readEnv(env, gateway.accountEnv, "accountEnv");
+    if (!/^[0-9]{6,19}$/.test(account)) throw new Error("Số tài khoản cấu hình cần có 6–19 chữ số.");
+    return account;
+}
+
+function historyWebhook(env: NodeJS.ProcessEnv, webhook: Record<string, unknown>,
+    accountNumber?: string): HistoryWebhookTarget {
     const url = typeof webhook.url === "string" && webhook.url.trim()
         ? webhook.url.trim() : readEnv(env, webhook.urlEnv, "urlEnv");
     let endpoint: URL;
@@ -180,12 +189,6 @@ function historyWebhook(env: NodeJS.ProcessEnv, gateway: Record<string, unknown>
     }
     if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
         throw new Error("URL webhook cần dùng HTTP hoặc HTTPS và không chứa thông tin đăng nhập.");
-    }
-
-    const accountNumber = gateway.accountEnv === undefined ? undefined :
-        readEnv(env, gateway.accountEnv, "accountEnv");
-    if (accountNumber !== undefined && !/^[0-9]{6,19}$/.test(accountNumber)) {
-        throw new Error("Số tài khoản cấu hình webhook cần có 6–19 chữ số.");
     }
 
     const token = webhook.tokenEnv === undefined ? undefined : readEnv(env, webhook.tokenEnv, "tokenEnv");
@@ -221,14 +224,14 @@ function botTargets(env: NodeJS.ProcessEnv, workingDirectory: string, config: Re
     };
 }
 
-interface MbHistoryOutputs {
+interface HistoryOutputs {
     console: boolean;
-    webhook?: MbWebhookTarget;
+    webhook?: HistoryWebhookTarget;
     bots?: BotDeliveryConfig;
 }
 
 export function loadMbHistoryOutputs(workingDirectory = process.cwd(),
-    variables = loadPaymentEnvironment(workingDirectory)): MbHistoryOutputs {
+    variables = loadPaymentEnvironment(workingDirectory)): HistoryOutputs {
     const config = readBankConfiguration(variables, workingDirectory);
     const defaults = readOutputs(config?.outputs, historyDefaults);
     if (!config) return { console: defaults.console };
@@ -242,12 +245,37 @@ export function loadMbHistoryOutputs(workingDirectory = process.cwd(),
 
     const gateway = activeMbGateway(config);
     if (!gateway) return { console: defaults.console };
+    return resolveHistoryOutputs(variables, workingDirectory, config, gateway, defaults);
+}
+
+function resolveHistoryOutputs(env: NodeJS.ProcessEnv, workingDirectory: string, config: Record<string, unknown>,
+    gateway: Record<string, unknown>, defaults: OutputFlags, accountNumber?: string): HistoryOutputs {
     const flags = readOutputs(gateway.outputs, defaults);
-    const outputs: MbHistoryOutputs = { console: flags.console };
+    const outputs: HistoryOutputs = { console: flags.console };
     if (flags.webhook) {
-        outputs.webhook = historyWebhook(variables, gateway, namedTarget(config.webhooks, gateway.webhook, "webhooks"));
+        outputs.webhook = historyWebhook(env, namedTarget(config.webhooks, gateway.webhook, "webhooks"),
+            accountNumber ?? historyAccount(env, gateway));
     }
-    const bots = botTargets(variables, workingDirectory, config, gateway, flags);
+    const bots = botTargets(env, workingDirectory, config, gateway, flags);
     if (bots) outputs.bots = bots;
     return outputs;
+}
+
+export function loadNamedHistoryGateway(name: string, workingDirectory = process.cwd(),
+    variables = loadPaymentEnvironment(workingDirectory)): HistoryOutputs & { bank: PaymentBank; accountNumber?: string } {
+    const config = readBankConfiguration(variables, workingDirectory);
+    if (!config) throw new Error("--gateway cần file cấu hình config/banks.yml.");
+    const gateway = namedTarget(config.gateways, name, "gateways");
+    if (gateway.enabled !== true) throw new Error(`Gateway ${name} đang tắt.`);
+    const bank = gateway.type;
+    if (bank !== "MBBANK" && bank !== "VCBBANK") {
+        throw new Error("Đọc lịch sử từ file hỗ trợ MBBANK và VCBBANK.");
+    }
+
+    const defaults = readOutputs(config.outputs, historyDefaults);
+    const outputs = resolveHistoryOutputs(variables, workingDirectory, config, gateway, defaults);
+    const active = outputs.console || outputs.webhook || outputs.bots;
+    const accountNumber = bank === "VCBBANK" && active
+        ? outputs.webhook?.accountNumber ?? historyAccount(variables, gateway) : undefined;
+    return { ...outputs, bank, accountNumber };
 }

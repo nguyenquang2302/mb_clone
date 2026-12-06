@@ -1,4 +1,4 @@
-import type { MbDeliveryConfig, MbWebhookTarget } from "../config/banks";
+import type { MbDeliveryConfig, HistoryWebhookTarget } from "../config/banks";
 import type { PaymentTransaction } from "../payments/transaction";
 
 const requestTimeoutMs = 15_000;
@@ -47,7 +47,7 @@ export async function sendPaymentToCiCi(payment: PaymentTransaction, config: MbD
     }
 }
 
-export async function sendMbHistoryWebhook(payment: PaymentTransaction, target: MbWebhookTarget): Promise<boolean> {
+export async function sendHistoryWebhook(payment: PaymentTransaction, target: HistoryWebhookTarget): Promise<boolean> {
     if (target.accountNumber !== undefined && payment.recipientAccount !== target.accountNumber) return false;
     try {
         const response = await postPayment(payment, target);
@@ -71,7 +71,7 @@ export async function sendMbHistoryWebhook(payment: PaymentTransaction, target: 
     return false;
 }
 
-function postPayment(payment: PaymentTransaction, config: MbWebhookTarget): Promise<Response> {
+function postPayment(payment: PaymentTransaction, config: HistoryWebhookTarget): Promise<Response> {
     return fetch(config.endpoint, {
         method: "POST",
         redirect: "error",

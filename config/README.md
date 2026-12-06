@@ -99,6 +99,34 @@ bots:
 
 Với Discord, dùng `outputs.discord: true`, trỏ `gateways.mb_bank_1.discord` tới mục bot và khai báo `tokenEnv` cùng `channelIdEnv` như trong `banks.example.yml`. ID và token lấy từ `.env`. Bot cần quyền gửi tin trong chat hoặc kênh đã chọn.
 
-Có thể khai báo `outputs` riêng trong gateway để ghi đè từng cờ của cấu hình chung. Bản này xử lý file lịch sử MB. Các khai báo VCB và TPBank có thể được giữ ở trạng thái tắt.
+Có thể khai báo `outputs` riêng trong gateway để ghi đè từng cờ của cấu hình chung. Chọn gateway VCB bằng tham số `--gateway` khi xử lý file. TPBank có thể được giữ ở trạng thái tắt.
 
 Bot gửi giao dịch tiền vào hợp lệ, hiển thị số tiền, mã giao dịch, thời gian và bốn số cuối của tài khoản. Chương trình dùng sổ `.bot-deliveries/receipts.log` để bỏ qua các giao dịch đã được bot xác nhận ở từng chat hoặc kênh. Có thể đặt đường dẫn khác qua `CICI_BOT_RECEIPTS_PATH`. Nếu tiến trình bị dừng cưỡng bức và còn file `.lock`, chỉ xóa file khóa sau khi xác nhận tiến trình đã dừng.
+
+## Đọc file lịch sử VCB
+
+1. Trong `config/banks.yml`, thêm mục `vcb_bank_1` từ file mẫu và đặt `enabled: true`. `source: file` cho phép lưu mục VCB cùng cấu hình worker MB.
+2. Đặt `CICI_VCB_ACCOUNT_NUMBER` trong `.env` để gắn các bản ghi VCB gốc với tài khoản nhận. Giữ số 0 đầu tài khoản. Nếu chỉ nhập bản ghi đã chuẩn hóa có `account_receiver`, có thể lược bỏ `accountEnv` khỏi gateway.
+3. Chọn đầu ra trong `outputs` của gateway, ví dụ chỉ bật `console`. Khi bật webhook, đặt URL và token của đầu nhận VCB trong `.env`. Đường dẫn nhận VCB của CiCi là `/api/vcb/payment`.
+
+```powershell
+npx.cmd tsx .\src\main.ts --history "D:\mb\vcb-history.json" --gateway vcb_bank_1
+```
+
+Bộ nhập nhận mảng giao dịch hoặc đối tượng chứa mảng `transactions`. Ví dụ sau dùng tên trường của Payment Service.
+
+```json
+{
+  "transactions": [{
+    "CD": "+",
+    "Reference": "DEMO-001",
+    "Amount": "15,000",
+    "Description": "Giao dịch mẫu",
+    "PostingDate": "2026-12-06",
+    "PostingTime": "083000",
+    "curCode": "VND"
+  }]
+}
+```
+
+Bộ nhập xử lý giao dịch tiền vào, lấy giờ phát sinh theo giờ Việt Nam và đặt mã gốc thành `vcbbank-DEMO-001`. Với mảng `payments` đã chuẩn hóa, bộ nhập giữ nguyên `transaction_id` của bản ghi `gate: "VCBBANK"`. [Payment Service](https://gitlab.com/nhayhoc/payment-service)
