@@ -33,6 +33,14 @@ Lệnh đầu in giao dịch mẫu. Lệnh thứ hai đọc file JSON giao dịc
 
 Sao chép `config/banks.example.yml` thành `config/banks.yml` nếu chưa có file. `npm.cmd run process:mb -- "D:\bank\mb-history.json"` đọc file giao dịch đã có rồi thực hiện các đầu ra trong `config/banks.yml`. Cài phụ thuộc dự án bằng `npm.cmd ci --include=dev` để dùng lệnh này. Để xem nhanh bằng Node.js, dùng `preview:mb`.
 
+Anh cũng có thể chạy cùng bộ xử lý từ `main.ts` với tham số `--history`.
+
+```powershell
+npx.cmd tsx .\src\main.ts --history "D:\mb\mb-history.json"
+```
+
+Chế độ `--history` xử lý file một lần rồi thoát.
+
 ```yaml
 outputs:
   console: true
