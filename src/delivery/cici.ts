@@ -1,0 +1,65 @@
+import type { MbDeliveryConfig } from "../config/banks";
+import type { PaymentTransaction } from "../payments/transaction";
+
+const requestTimeoutMs = 15_000;
+const recordedCodes: Record<string, string> = {
+    credited: "Đã cộng tiền vào ví",
+    already_credited: "Đã cộng ví trước đó",
+    order_paid: "Đã thanh toán đơn hàng",
+    already_paid: "Đơn đã được ghi nhận trước đó",
+    already_paid_by_cashier: "Đã ghi nhận khoản thu do thu ngân xác nhận trước đó",
+    manual_linked: "Đã liên kết giao dịch với khoản ghi nhận thủ công",
+    already_under_review: "Giao dịch đã nằm trong danh sách đối soát",
+    already_refunded: "Giao dịch đã được hoàn tiền",
+    already_unrelated: "Giao dịch đã được ghi nhận là không liên quan",
+};
+
+export async function sendPaymentToCiCi(payment: PaymentTransaction, config: MbDeliveryConfig): Promise<boolean> {
+    if (payment.recipientAccount !== config.accountNumber) {
+        console.warn("⚠️ Tài khoản nhận khác cấu hình worker; cần đối soát thủ công.");
+        return false;
+    }
+
+    try {
+        const response = await fetch(config.endpoint, {
+            method: "POST",
+            redirect: "error",
+            signal: AbortSignal.timeout(requestTimeoutMs),
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "Authorization": `Bearer ${config.token}`,
+            },
+            body: JSON.stringify({ payment: {
+                transaction_id: payment.transactionId,
+                amount: payment.amountVnd,
+                content: payment.content,
+                date: payment.sourceDate,
+                account_receiver: payment.recipientAccount,
+                gate: payment.bank,
+            } }),
+        });
+        const result = await response.json().catch(() => null) as { code?: unknown } | null;
+        const code = typeof result?.code === "string" ? result.code : "";
+        if (response.ok && Object.hasOwn(recordedCodes, code)) {
+            console.log(`✅ ${recordedCodes[code]} (${code})`);
+            return true;
+        }
+        // CiCi records the payment before returning this conflict for manual review.
+        if (response.status === 409 && code === "requires_review") {
+            console.warn("⚠️ Server đã lưu giao dịch, cần đối soát thủ công.");
+            return true;
+        }
+        if (response.status === 401) console.error("❌ HTTP 401: kiểm tra token MB Bank trong CiCi.");
+        else if (response.status === 403) console.error("❌ HTTP 403: cần HTTPS hoặc HTTP cùng máy Server.");
+        else if (code === "bank_settlement_not_enabled") console.error("❌ Đối soát MB Bank chưa bật trên Server.");
+        else if (code === "recipient_not_configured") console.warn("⚠️ Tài khoản nhận khác cấu hình của CiCi.");
+        else if (code === "bank_identity_conflict") console.error("❌ Mã giao dịch trùng nhưng dữ liệu khác; cần đối soát.");
+        else if (code === "duplicate_bank_transaction_retry" || code === "database_busy") console.warn("⚠️ Server bận, sẽ gửi lại ở vòng sau.");
+        else console.warn(`⚠️ Chưa xác nhận ghi nhận: HTTP ${response.status}.`);
+        return false;
+    } catch {
+        console.error("❌ Gửi giao dịch sang CiCi thất bại hoặc hết thời gian chờ; sẽ thử lại ở vòng sau.");
+        return false;
+    }
+}

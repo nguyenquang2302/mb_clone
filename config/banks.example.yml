@@ -1,0 +1,19 @@
+gateways:
+  mb_bank_1:
+    type: MBBANK
+    enabled: true
+    accountEnv: CICI_MB_ACCOUNT_NUMBER
+    webhook: cici_mb
+
+  vcb_bank_1:
+    type: VCBBANK
+    enabled: false
+
+  tp_bank_1:
+    type: TPBANK
+    enabled: false
+
+webhooks:
+  cici_mb:
+    urlEnv: CICI_MB_PAYMENT_URL
+    tokenEnv: CICI_MB_PAYMENT_TOKEN
