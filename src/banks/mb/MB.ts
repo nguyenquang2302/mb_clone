@@ -27,13 +27,13 @@ import { createHash } from "node:crypto";
 import moment from "moment";
 import { Client } from "undici";
 
-import { BalanceData, BalanceList, LoginResponseData, TransactionInfo } from "./typings/MBApi";
-import { CaptchaResponse } from "./typings/MBLogin";
-import { defaultHeaders, FPR, generateDeviceId, getTimeNow } from "./utils/Global";
-import wasmEnc from "./utils/LoadWasm";
-import OCRModel from "./utils/OCRModel";
-import TesseractUtils from "./utils/Tesseract";
-import WasmUtils from "./utils/Wasm";
+import { BalanceData, BalanceList, LoginResponseData, TransactionInfo } from "../../typings/MBApi";
+import { CaptchaResponse } from "../../typings/MBLogin";
+import { defaultHeaders, FPR, generateDeviceId, getTimeNow } from "../../utils/Global";
+import wasmEnc from "../../utils/LoadWasm";
+import OCRModel from "../../utils/OCRModel";
+import TesseractUtils from "../../utils/Tesseract";
+import WasmUtils from "../../utils/Wasm";
 
 /**
  * Main client class for MB Bank API integration.

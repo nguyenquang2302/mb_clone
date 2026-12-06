@@ -22,6 +22,6 @@
  * SOFTWARE.
  */
 
-import MB from "./MB";
+import MB from "./banks/mb/MB";
 
 export { MB };

@@ -1,4 +1,4 @@
-import MB from "./MB";
+import MB from "./banks/mb/MB";
 import "dotenv/config";
 import { normalizeMbPayment, type MbTransaction } from "./banks/mb/payment";
 import { loadMbDeliveryConfig } from "./config/banks";

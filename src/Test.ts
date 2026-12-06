@@ -1,5 +1,5 @@
 
-import MB from "./MB";
+import MB from "./banks/mb/MB";
 
 // ================================
 // CẤU HÌNH LARAVEL

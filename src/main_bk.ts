@@ -1,4 +1,4 @@
-import MB from "./MB";
+import MB from "./banks/mb/MB";
 import "dotenv/config";
 
 // ======================================================
