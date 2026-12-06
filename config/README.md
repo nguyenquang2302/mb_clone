@@ -12,6 +12,8 @@ Giữ lệnh chạy của Windows Service và các biến `CICI_MB_ACCOUNT_NUMBE
 2. Trong `gateways`, `accountEnv` trỏ tới biến giữ số tài khoản nhận. `webhook` là tên mục tương ứng trong `webhooks`.
 3. Trong `webhooks`, `urlEnv` và `tokenEnv` trỏ tới biến giữ URL CiCi và token. Lưu giá trị thật trong môi trường của dịch vụ hoặc file `.env` cục bộ. Giữ nguyên các chữ số 0 ở đầu số tài khoản.
 
+`outputs.console: true` in bảng giao dịch khi worker đã nhận kết quả. Bảng chỉ hiển thị bốn số cuối của tài khoản. Mặc định worker ẩn bảng. Với `outputs.webhook: false`, dùng `main.ts --history` để in dữ liệu từ file JSON đã có.
+
 Bản này chạy một gateway `MBBANK`. Có thể lưu khai báo VCB hoặc TPBank ở trạng thái tắt để chuẩn bị mở rộng. Nếu mọi gateway đều tắt, worker kết thúc sau khi đọc cấu hình.
 
 Worker CiCi gửi tới đường dẫn `/api/mb/payment` qua HTTPS hoặc HTTP loopback nếu cùng máy CiCi Server. Với CA nội bộ, đặt `NODE_EXTRA_CA_CERTS` trong môi trường dịch vụ trước lúc Node khởi động. CiCi chịu trách nhiệm chống cộng ví hoặc thanh toán trùng. Khi gửi lặp, worker giữ nguyên mã giao dịch.

@@ -4,6 +4,7 @@ export interface MbTransaction {
     accountNumber: string;
     transactionDate?: string | null;
     creditAmount?: unknown;
+    debitAmount?: unknown;
     transactionDesc?: unknown;
     refNo?: unknown;
 }

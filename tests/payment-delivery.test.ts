@@ -31,12 +31,30 @@ test("keeps the existing CICI_MB_* configuration without banks.yml", (t) => {
     assert.equal(config?.accountNumber, env.CICI_MB_ACCOUNT_NUMBER);
     assert.equal(config?.endpoint.href, env.CICI_MB_PAYMENT_URL);
     assert.equal(config?.token, env.CICI_MB_PAYMENT_TOKEN);
+    assert.equal(config?.showConsole, false);
 });
 
 test("the YAML sample enables console preview and skips webhook settings", () => {
     const config = { CICI_BANK_CONFIG_PATH: "config/banks.example.yml" };
     assert.deepEqual(loadMbHistoryOutputs(process.cwd(), config), { console: true });
     assert.equal(loadMbDeliveryConfig(config), null);
+});
+
+test("reads the worker console flag while keeping the configured CiCi route", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "mb-worker-console-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "banks.yml");
+    writeFileSync(path, `
+outputs: {console: true, webhook: true}
+gateways:
+  mb_bank_1: {type: MBBANK, enabled: true, accountEnv: CICI_MB_ACCOUNT_NUMBER, webhook: cici}
+webhooks:
+  cici: {urlEnv: CICI_MB_PAYMENT_URL, tokenEnv: CICI_MB_PAYMENT_TOKEN}
+`);
+    const config = loadMbDeliveryConfig({ ...env, CICI_BANK_CONFIG_PATH: path }, dir);
+
+    assert.equal(config?.showConsole, true);
+    assert.equal(config?.endpoint.href, env.CICI_MB_PAYMENT_URL);
 });
 
 test("disabled outputs don't validate gateways or webhook URL and token", (t) => {

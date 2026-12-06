@@ -22,6 +22,10 @@ function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * @param {string} path
+ * @returns {readonly Record<string, unknown>[]}
+ */
 function readHistory(path) {
     let source;
     try {
@@ -58,6 +62,7 @@ function money(value) {
     return Number.isSafeInteger(amount) && amount > 0 ? vnd.format(amount) : "—";
 }
 
+/** @param {readonly object[]} rows */
 function printHistory(rows, heading = "Lịch sử MB từ file JSON") {
     const table = rows.map(row => {
         const account = typeof row.accountNumber === "string" ? row.accountNumber.trim() : "";

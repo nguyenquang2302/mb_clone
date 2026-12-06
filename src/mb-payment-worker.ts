@@ -3,6 +3,7 @@ import "dotenv/config";
 import { normalizeMbPayment, type MbTransaction } from "./banks/mb/payment";
 import { loadMbDeliveryConfig } from "./config/banks";
 import { sendPaymentToCiCi } from "./delivery/cici";
+import { printHistory } from "./tools/preview-mb-history.cjs";
 
 // CiCi Billing FIX201 — MB Bank worker. Server là nguồn sự thật về thanh toán.
 const username = process.env.MB_USERNAME || "";
@@ -51,6 +52,7 @@ async function getTodayTransactions(): Promise<MbTransaction[]> {
                     accountNumber: number,
                     transactionDate: tx.transactionDate ?? null,
                     creditAmount: tx.creditAmount ?? null,
+                    debitAmount: tx.debitAmount ?? null,
                     transactionDesc: tx.transactionDesc ?? "",
                     refNo: tx.refNo ?? null,
                 });
@@ -66,6 +68,7 @@ async function runOnce(): Promise<void> {
     console.log(`\n🔍 Kiểm tra MB: ${new Date().toLocaleString("vi-VN", { timeZone: TIME_ZONE })}`);
     try {
         const transactions = await getTodayTransactions();
+        if (deliveryConfig.showConsole) printHistory(transactions, "Lịch sử MB hôm nay");
         let sent = 0;
         let recorded = 0;
         for (const tx of transactions) {

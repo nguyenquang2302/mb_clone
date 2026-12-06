@@ -1,6 +1,7 @@
 {
     "compilerOptions": {
         "incremental": false,
+        "allowJs": true,
         "target": "esnext",
         "lib": [
             "ESNext",

@@ -123,14 +123,26 @@ function activeMbRoute(config: Record<string, unknown>) {
     return { gateway, webhook };
 }
 
-export function loadMbDeliveryConfig(env?: NodeJS.ProcessEnv, workingDirectory = process.cwd()): MbDeliveryConfig | null {
+export function loadMbDeliveryConfig(env?: NodeJS.ProcessEnv, workingDirectory = process.cwd()):
+    (MbDeliveryConfig & { showConsole: boolean }) | null {
     const variables = env ?? loadPaymentEnvironment(workingDirectory);
     const config = readBankConfiguration(variables, workingDirectory);
-    if (!config) return resolveDelivery(variables, legacy.accountEnv, legacy.urlEnv, legacy.tokenEnv);
-    if (!readOutputs(config, { console: false, webhook: true }).webhook) return null;
+    const outputs = readOutputs(config, { console: false, webhook: true });
+    if (!outputs.webhook) return null;
+
+    if (!config) {
+        return {
+            ...resolveDelivery(variables, legacy.accountEnv, legacy.urlEnv, legacy.tokenEnv),
+            showConsole: outputs.console,
+        };
+    }
     const route = activeMbRoute(config);
-    return route === null ? null :
-        resolveDelivery(variables, route.gateway.accountEnv, route.webhook.urlEnv, route.webhook.tokenEnv);
+    if (!route) return null;
+
+    return {
+        ...resolveDelivery(variables, route.gateway.accountEnv, route.webhook.urlEnv, route.webhook.tokenEnv),
+        showConsole: outputs.console,
+    };
 }
 
 export function loadMbHistoryOutputs(workingDirectory = process.cwd(),
