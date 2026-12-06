@@ -10,7 +10,8 @@
     "test": "nodemon src/Test.ts -w src",
     "doc": "typedoc",
     "test-local": "nodemon src/Test.local.ts",
-    "test:payments": "node --require ts-node/register --test tests/payment-delivery.test.ts"
+    "test:payments": "node --require ts-node/register --test tests/payment-delivery.test.ts",
+    "preview:mb": "node --require ts-node/register src/tools/preview-mb-history.ts"
   },
   "repository": {
     "type": "git",
