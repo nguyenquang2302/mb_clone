@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { normalizeMbPayment } from "../src/banks/mb/payment";
-import { loadMbDeliveryConfig } from "../src/config/banks";
-import { sendPaymentToCiCi } from "../src/delivery/cici";
+import { loadMbDeliveryConfig, loadMbHistoryOutputs } from "../src/config/banks";
+import { loadPaymentEnvironment } from "../src/config/environment";
+import { sendMbHistoryWebhook, sendPaymentToCiCi } from "../src/delivery/cici";
 
 const env = {
     CICI_MB_ACCOUNT_NUMBER: "000123456789",
@@ -32,10 +33,42 @@ test("keeps the existing CICI_MB_* configuration without banks.yml", (t) => {
     assert.equal(config?.token, env.CICI_MB_PAYMENT_TOKEN);
 });
 
-test("the YAML sample routes the MB account and keeps future providers disabled", () => {
-    const config = loadMbDeliveryConfig({ ...env, CICI_BANK_CONFIG_PATH: "config/banks.example.yml" });
-    assert.equal(config?.accountNumber, env.CICI_MB_ACCOUNT_NUMBER);
-    assert.equal(config?.endpoint.href, env.CICI_MB_PAYMENT_URL);
+test("the YAML sample enables console preview and skips webhook settings", () => {
+    const config = { CICI_BANK_CONFIG_PATH: "config/banks.example.yml" };
+    assert.deepEqual(loadMbHistoryOutputs(process.cwd(), config), { console: true });
+    assert.equal(loadMbDeliveryConfig(config), null);
+});
+
+test("disabled outputs don't validate gateways or webhook URL and token", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "mb-disabled-outputs-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "banks.yml");
+    writeFileSync(path, "outputs: {console: false, webhook: false}\nwebhooks: invalid\n");
+    const variables = { CICI_BANK_CONFIG_PATH: path };
+
+    assert.deepEqual(loadMbHistoryOutputs(dir, variables), { console: false });
+    assert.equal(loadMbDeliveryConfig(variables, dir), null);
+});
+
+test("loads an explicit .env from a different working directory with process variables taking priority", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "mb-env-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "worker.env");
+    const config = join(dir, "banks.yml");
+    writeFileSync(path, `CICI_BANK_CONFIG_PATH=${config}\nOUT_URL=http://192.0.2.42:9090/inbox?source=mb\nOUT_TOKEN=file-token\n`);
+    writeFileSync(config, `
+outputs: {console: false, webhook: true}
+gateways:
+  mb_bank_1: {type: MBBANK, enabled: true, webhook: arbitrary}
+webhooks:
+  arbitrary: {urlEnv: OUT_URL, tokenEnv: OUT_TOKEN}
+`);
+    const variables = loadPaymentEnvironment(process.cwd(), { CICI_ENV_PATH: path, OUT_TOKEN: "value-from-service" });
+    const outputs = loadMbHistoryOutputs(process.cwd(), variables);
+
+    assert.equal(outputs.console, false);
+    assert.equal(outputs.webhook?.endpoint.href, "http://192.0.2.42:9090/inbox?source=mb");
+    assert.equal(outputs.webhook?.token, "value-from-service");
 });
 
 test("rejects malformed or unsupported active configuration instead of using the fallback", (t) => {
@@ -137,4 +170,48 @@ test("uses the existing CiCi contract and respects recorded, review and retry re
     assert.equal(await sendPaymentToCiCi({ ...payment, recipientAccount: "123456" }, config), false);
     assert.equal(requests.length, 8);
     assert.ok(requests.every(req => req.url === "/api/mb/payment"));
+});
+
+test("the history webhook posts to an arbitrary configured URL without a token", async (t) => {
+    const requests: { url?: string; authorization?: string; body: unknown }[] = [];
+    const server = createServer((req, res) => {
+        let body = "";
+        req.on("data", chunk => { body += String(chunk); });
+        req.on("end", () => {
+            requests.push({ url: req.url, authorization: req.headers.authorization, body: JSON.parse(body) });
+            res.writeHead(204);
+            res.end();
+        });
+    });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    t.after(() => new Promise<void>(done => server.close(() => done())));
+
+    const port = (server.address() as AddressInfo).port;
+    const dir = mkdtempSync(join(tmpdir(), "mb-history-hook-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "banks.yml");
+    writeFileSync(path, `
+outputs: {console: false, webhook: true}
+gateways:
+  mb_bank_1: {type: MBBANK, enabled: true, webhook: arbitrary}
+webhooks:
+  arbitrary:
+    url: "http://127.0.0.1:${port}/custom/receiver?source=mb"
+`);
+    const { webhook } = loadMbHistoryOutputs(dir, { CICI_BANK_CONFIG_PATH: path });
+    const payment = normalizeMbPayment(fixture);
+    assert.ok(webhook && payment);
+    assert.equal(await sendMbHistoryWebhook(payment, webhook), true);
+    assert.deepEqual(requests, [{
+        url: "/custom/receiver?source=mb",
+        authorization: undefined,
+        body: { payment: {
+            transaction_id: fixture.refNo,
+            amount: 15000,
+            content: fixture.transactionDesc,
+            date: fixture.transactionDate,
+            account_receiver: fixture.accountNumber,
+            gate: "MBBANK",
+        } },
+    }]);
 });

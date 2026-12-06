@@ -1,3 +1,7 @@
+outputs:
+  console: true
+  webhook: false
+
 gateways:
   mb_bank_1:
     type: MBBANK

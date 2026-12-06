@@ -1,10 +1,16 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
+import { loadPaymentEnvironment, projectDirectory } from "./environment";
 
-export interface MbDeliveryConfig {
-    accountNumber: string;
+export interface MbWebhookTarget {
     endpoint: URL;
+    accountNumber?: string;
+    token?: string;
+}
+
+export interface MbDeliveryConfig extends MbWebhookTarget {
+    accountNumber: string;
     token: string;
 }
 
@@ -57,30 +63,44 @@ function resolveDelivery(env: NodeJS.ProcessEnv, accountEnv: unknown, urlEnv: un
     return { accountNumber, endpoint, token };
 }
 
-export function loadMbDeliveryConfig(env: NodeJS.ProcessEnv = process.env,
-    workingDirectory = process.cwd()): MbDeliveryConfig | null {
-    const configuredPath = env.CICI_BANK_CONFIG_PATH?.trim();
-    const path = resolve(workingDirectory, configuredPath || "config/banks.yml");
-    let yaml: string;
-    try {
-        yaml = readFileSync(path, "utf8");
-    } catch (error) {
-        if (!configuredPath && (error as NodeJS.ErrnoException).code === "ENOENT") {
-            return resolveDelivery(env, legacy.accountEnv, legacy.urlEnv, legacy.tokenEnv);
+function readBankConfiguration(env: NodeJS.ProcessEnv, workingDirectory: string): Record<string, unknown> | undefined {
+    const explicit = env.CICI_BANK_CONFIG_PATH?.trim();
+    const files = explicit ? [resolve(workingDirectory, explicit)] : new Set([
+        resolve(workingDirectory, "config/banks.yml"), resolve(projectDirectory, "config/banks.yml"),
+    ]);
+    for (const path of files) {
+        let yaml: string;
+        try {
+            yaml = readFileSync(path, "utf8");
+        } catch (error) {
+            if (!explicit && (error as NodeJS.ErrnoException).code === "ENOENT") continue;
+            throw new Error("Không đọc được cấu hình ngân hàng. Kiểm tra CICI_BANK_CONFIG_PATH hoặc config/banks.yml.");
         }
-        throw new Error("Không đọc được cấu hình ngân hàng. Kiểm tra CICI_BANK_CONFIG_PATH hoặc config/banks.yml.");
-    }
 
-    let config: unknown;
-    try {
-        config = parse(yaml);
-    } catch {
-        throw new Error("Cấu hình ngân hàng có cú pháp YAML không hợp lệ.");
+        let config: unknown;
+        try {
+            config = parse(yaml);
+        } catch {
+            throw new Error("Cấu hình ngân hàng có cú pháp YAML không hợp lệ.");
+        }
+        if (!record(config)) throw new Error("Cấu hình ngân hàng phải là một đối tượng YAML.");
+        return config;
     }
-    if (!record(config) || !record(config.gateways)) {
-        throw new Error("Cấu hình ngân hàng cần khối gateways.");
-    }
+}
 
+function readOutputs(config: Record<string, unknown> | undefined, defaults: { console: boolean; webhook: boolean }) {
+    const outputs = config?.outputs;
+    if (outputs === undefined) return defaults;
+    if (!record(outputs) ||
+        (outputs.console !== undefined && typeof outputs.console !== "boolean") ||
+        (outputs.webhook !== undefined && typeof outputs.webhook !== "boolean")) {
+        throw new Error("outputs.console và outputs.webhook dùng true hoặc false.");
+    }
+    return { console: outputs.console ?? defaults.console, webhook: outputs.webhook ?? defaults.webhook };
+}
+
+function activeMbRoute(config: Record<string, unknown>) {
+    if (!record(config.gateways)) throw new Error("Cấu hình ngân hàng cần khối gateways.");
     const gateways = Object.entries(config.gateways).map(([name, gateway]) => {
         if (!record(gateway) || typeof gateway.type !== "string" || typeof gateway.enabled !== "boolean") {
             throw new Error(`Gateway ${name} cần type và enabled hợp lệ.`);
@@ -100,5 +120,47 @@ export function loadMbDeliveryConfig(env: NodeJS.ProcessEnv = process.env,
     }
     const webhook = config.webhooks[gateway.webhook];
     if (!record(webhook)) throw new Error(`Webhook của gateway ${name} không hợp lệ.`);
-    return resolveDelivery(env, gateway.accountEnv, webhook.urlEnv, webhook.tokenEnv);
+    return { gateway, webhook };
+}
+
+export function loadMbDeliveryConfig(env?: NodeJS.ProcessEnv, workingDirectory = process.cwd()): MbDeliveryConfig | null {
+    const variables = env ?? loadPaymentEnvironment(workingDirectory);
+    const config = readBankConfiguration(variables, workingDirectory);
+    if (!config) return resolveDelivery(variables, legacy.accountEnv, legacy.urlEnv, legacy.tokenEnv);
+    if (!readOutputs(config, { console: false, webhook: true }).webhook) return null;
+    const route = activeMbRoute(config);
+    return route === null ? null :
+        resolveDelivery(variables, route.gateway.accountEnv, route.webhook.urlEnv, route.webhook.tokenEnv);
+}
+
+export function loadMbHistoryOutputs(workingDirectory = process.cwd(),
+    variables = loadPaymentEnvironment(workingDirectory)): { console: boolean; webhook?: MbWebhookTarget } {
+    const config = readBankConfiguration(variables, workingDirectory);
+    const outputs = readOutputs(config, { console: true, webhook: false });
+    if (!outputs.webhook || !config) return { console: outputs.console };
+    const route = activeMbRoute(config);
+    if (route === null) return { console: outputs.console };
+
+    const { gateway, webhook } = route;
+    const url = typeof webhook.url === "string" && webhook.url.trim()
+        ? webhook.url.trim() : readEnv(variables, webhook.urlEnv, "urlEnv");
+    let endpoint: URL;
+    try {
+        endpoint = new URL(url);
+    } catch {
+        throw new Error("URL webhook không hợp lệ.");
+    }
+    if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
+        throw new Error("URL webhook cần dùng HTTP hoặc HTTPS và không chứa thông tin đăng nhập.");
+    }
+
+    const accountNumber = gateway.accountEnv === undefined ? undefined :
+        readEnv(variables, gateway.accountEnv, "accountEnv");
+    if (accountNumber !== undefined && !/^[0-9]{6,19}$/.test(accountNumber)) {
+        throw new Error("Số tài khoản cấu hình webhook cần có 6–19 chữ số.");
+    }
+
+    const token = webhook.tokenEnv === undefined ? undefined : readEnv(variables, webhook.tokenEnv, "tokenEnv");
+    if (token !== undefined && /[\r\n]/.test(token)) throw new Error("Token webhook không được xuống dòng.");
+    return { console: outputs.console, webhook: { endpoint, accountNumber, token } };
 }

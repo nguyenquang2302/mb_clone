@@ -1,4 +1,4 @@
-import type { MbDeliveryConfig } from "../config/banks";
+import type { MbDeliveryConfig, MbWebhookTarget } from "../config/banks";
 import type { PaymentTransaction } from "../payments/transaction";
 
 const requestTimeoutMs = 15_000;
@@ -21,24 +21,7 @@ export async function sendPaymentToCiCi(payment: PaymentTransaction, config: MbD
     }
 
     try {
-        const response = await fetch(config.endpoint, {
-            method: "POST",
-            redirect: "error",
-            signal: AbortSignal.timeout(requestTimeoutMs),
-            headers: {
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "Authorization": `Bearer ${config.token}`,
-            },
-            body: JSON.stringify({ payment: {
-                transaction_id: payment.transactionId,
-                amount: payment.amountVnd,
-                content: payment.content,
-                date: payment.sourceDate,
-                account_receiver: payment.recipientAccount,
-                gate: payment.bank,
-            } }),
-        });
+        const response = await postPayment(payment, config);
         const result = await response.json().catch(() => null) as { code?: unknown } | null;
         const code = typeof result?.code === "string" ? result.code : "";
         if (response.ok && Object.hasOwn(recordedCodes, code)) {
@@ -62,4 +45,49 @@ export async function sendPaymentToCiCi(payment: PaymentTransaction, config: MbD
         console.error("❌ Gửi giao dịch sang CiCi thất bại hoặc hết thời gian chờ; sẽ thử lại ở vòng sau.");
         return false;
     }
+}
+
+export async function sendMbHistoryWebhook(payment: PaymentTransaction, target: MbWebhookTarget): Promise<boolean> {
+    if (target.accountNumber !== undefined && payment.recipientAccount !== target.accountNumber) return false;
+    try {
+        const response = await postPayment(payment, target);
+        if (response.ok) {
+            await response.body?.cancel();
+            return true;
+        }
+        if (response.status === 409) {
+            const body = await response.json().catch(() => null) as { code?: unknown } | null;
+            if (body?.code === "requires_review") {
+                console.warn("Webhook ghi nhận giao dịch cần đối soát.");
+                return true;
+            }
+        } else {
+            await response.body?.cancel();
+        }
+        console.error(`Webhook trả HTTP ${response.status}.`);
+    } catch {
+        console.error("Gửi webhook thất bại hoặc hết thời gian chờ.");
+    }
+    return false;
+}
+
+function postPayment(payment: PaymentTransaction, config: MbWebhookTarget): Promise<Response> {
+    return fetch(config.endpoint, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(requestTimeoutMs),
+        headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            ...(config.token ? { "Authorization": `Bearer ${config.token}` } : {}),
+        },
+        body: JSON.stringify({ payment: {
+            transaction_id: payment.transactionId,
+            amount: payment.amountVnd,
+            content: payment.content,
+            date: payment.sourceDate,
+            account_receiver: payment.recipientAccount,
+            gate: payment.bank,
+        } }),
+    });
 }
