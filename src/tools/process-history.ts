@@ -1,5 +1,5 @@
 import { normalizeMbPayment } from "../banks/mb/payment";
-import { normalizeVcbPayment } from "../banks/vcb/payment";
+import { getTransactionsHistory, printVcbHistory } from "../banks/vcb/history";
 import { deliveryReceiptsPath, loadMbHistoryOutputs, loadNamedHistoryGateway } from "../config/banks";
 import { notifyBots } from "../delivery/bots";
 import type { PaymentBank, PaymentTransaction } from "../payments/transaction";
@@ -38,35 +38,17 @@ export type HistoryJob = NonNullable<ReturnType<typeof prepareHistory>>;
 
 export async function processHistory({ path, outputs, webhookReceipts }: HistoryJob): Promise<boolean> {
     const { console: showConsole, webhook, bots, bank } = outputs;
-    const rows = readHistory(path, bank === "VCBBANK");
-    const vcbPayments: PaymentTransaction[] = [];
+    let payments: PaymentTransaction[];
     if (bank === "VCBBANK") {
-        if (!outputs.accountNumber && rows.some(row => row.CD === "+" && row.account_receiver == null &&
-            row.accountNumber == null && !Object.hasOwn(row, "gate"))) {
-            throw new Error("File VCB gốc cần số tài khoản nhận. Cấu hình accountEnv của gateway VCB.");
-        }
-        for (const row of rows) {
-            const payment = normalizeVcbPayment(row, outputs.accountNumber);
-            if (payment) vcbPayments.push(payment);
-        }
-        if (showConsole) {
-            const table = vcbPayments.map(payment => ({
-                accountNumber: payment.recipientAccount,
-                transactionDate: payment.sourceDate && new Date(payment.sourceDate).toLocaleString("vi-VN", {
-                    timeZone: "Asia/Ho_Chi_Minh",
-                }),
-                creditAmount: payment.amountVnd,
-                transactionDesc: payment.content,
-                refNo: payment.transactionId,
-            }));
-            printHistory(table, "Giao dịch tiền vào VCB từ file JSON");
-        }
-    } else if (showConsole) {
-        printHistory(rows);
+        payments = getTransactionsHistory(path, outputs.accountNumber);
+        if (showConsole) printVcbHistory(payments);
+    } else {
+        const rows = readHistory(path);
+        if (showConsole) printHistory(rows);
+        if (!webhook && !bots) return true;
+        payments = [...mbPayments(rows, bots ? undefined : webhook?.accountNumber)];
     }
-    if (!webhook && !bots) return true;
 
-    const payments = bank === "VCBBANK" ? vcbPayments : [...mbPayments(rows, bots ? undefined : webhook?.accountNumber)];
     const webhookSent = !webhook || await sendHistoryWebhooks(payments, webhook, webhookReceipts);
     const botsSent = !bots || await notifyBots(payments, bots);
     return webhookSent && botsSent;
