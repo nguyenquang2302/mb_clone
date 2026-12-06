@@ -113,13 +113,15 @@ Bot gửi giao dịch tiền vào hợp lệ, hiển thị số tiền, mã giao
 npx.cmd tsx .\src\main.ts --history "D:\mb\vcb-history.json" --gateway vcb_bank_1
 ```
 
-Worker riêng trong `src/banks/vcb/worker.ts` dùng cùng cấu hình và đọc file một lần rồi thoát.
+Worker trong `src/banks/vcb/worker.ts` kiểm tra file ngay khi khởi động, sau đó chờ 60 giây giữa các vòng. Worker dùng gateway `vcb_bank_1` theo mặc định.
 
 ```powershell
 npm.cmd run worker:vcb -- "D:\mb\vcb-history.json"
 ```
 
-Lệnh trên mặc định chọn `vcb_bank_1`. Nếu gateway VCB mang tên khác, thêm `--gateway tên-gateway` sau đường dẫn file.
+Worker xử lý khi file thay đổi hoặc vòng trước còn đầu ra lỗi. Webhook của worker và các bot lưu lần gửi đã được xác nhận theo từng đầu nhận trong sổ dùng chung. Giữ các giao dịch chưa gửi xong trong file cho đến khi đầu nhận xác nhận. Dùng `Ctrl+C` để dừng worker.
+
+Nếu gateway VCB mang tên khác, thêm `--gateway tên-gateway` sau đường dẫn. Thêm `--once` ở cuối lệnh để chạy một vòng rồi thoát.
 
 Bộ nhập nhận mảng giao dịch hoặc đối tượng chứa mảng `transactions`. Ví dụ sau dùng tên trường của Payment Service.
 

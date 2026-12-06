@@ -1,9 +1,9 @@
 import { normalizeMbPayment } from "../banks/mb/payment";
 import { normalizeVcbPayment } from "../banks/vcb/payment";
-import { loadMbHistoryOutputs, loadNamedHistoryGateway } from "../config/banks";
+import { deliveryReceiptsPath, loadMbHistoryOutputs, loadNamedHistoryGateway } from "../config/banks";
 import { notifyBots } from "../delivery/bots";
 import type { PaymentBank, PaymentTransaction } from "../payments/transaction";
-import { sendHistoryWebhook } from "../delivery/cici";
+import { sendHistoryWebhooks } from "../delivery/cici";
 import { printHistory, readHistory } from "./preview-mb-history.cjs";
 
 interface WorkerGateway {
@@ -11,7 +11,7 @@ interface WorkerGateway {
     bank: PaymentBank;
 }
 
-async function processHistory(args: readonly string[], usage: string, worker?: WorkerGateway): Promise<void> {
+export function prepareHistory(args: readonly string[], usage: string, worker?: WorkerGateway) {
     const [path, option, gatewayName, extra] = args;
     if ((worker && !path) || (option !== undefined && (option !== "--gateway" || !gatewayName || extra !== undefined))) {
         throw new Error(`Cách dùng: ${usage}`);
@@ -20,16 +20,24 @@ async function processHistory(args: readonly string[], usage: string, worker?: W
     const selectedGateway = gatewayName ?? worker?.name;
     const outputs = selectedGateway ? loadNamedHistoryGateway(selectedGateway) :
         { ...loadMbHistoryOutputs(), bank: "MBBANK" as const, accountNumber: undefined };
-    const { console: showConsole, webhook, bots, bank } = outputs;
-    if (worker && bank !== worker.bank) {
+    if (worker && outputs.bank !== worker.bank) {
         throw new Error(`Worker này cần gateway loại ${worker.bank}.`);
     }
-    if (!showConsole && !webhook && !bots) {
+    if (!outputs.console && !outputs.webhook && !outputs.bots) {
         console.log("Tất cả đầu ra đều tắt. Bỏ qua xử lý giao dịch.");
         return;
     }
     if (!path) throw new Error(`Cách dùng: ${usage}`);
 
+    const webhookReceipts = worker && outputs.webhook
+        ? outputs.bots?.receiptsPath ?? deliveryReceiptsPath() : undefined;
+    return { path, outputs, webhookReceipts };
+}
+
+export type HistoryJob = NonNullable<ReturnType<typeof prepareHistory>>;
+
+export async function processHistory({ path, outputs, webhookReceipts }: HistoryJob): Promise<boolean> {
+    const { console: showConsole, webhook, bots, bank } = outputs;
     const rows = readHistory(path, bank === "VCBBANK");
     const vcbPayments: PaymentTransaction[] = [];
     if (bank === "VCBBANK") {
@@ -56,24 +64,12 @@ async function processHistory(args: readonly string[], usage: string, worker?: W
     } else if (showConsole) {
         printHistory(rows);
     }
-    if (!webhook && !bots) return;
+    if (!webhook && !bots) return true;
 
-    const payments = bank === "VCBBANK" ? vcbPayments : mbPayments(rows, bots ? undefined : webhook?.accountNumber);
-    const paymentsForBots: PaymentTransaction[] = [];
-    let sent = 0;
-    let failed = 0;
-    for (const payment of payments) {
-        const sendToWebhook = webhook && (!webhook.accountNumber || webhook.accountNumber === payment.recipientAccount);
-        if (bots) paymentsForBots.push(payment);
-        if (sendToWebhook) {
-            if (await sendHistoryWebhook(payment, webhook)) sent++;
-            else failed++;
-        }
-    }
-
-    if (webhook) console.log(`Webhook đã nhận ${sent} giao dịch. Gửi lỗi: ${failed}.`);
-    const botsSent = !bots || await notifyBots(paymentsForBots, bots);
-    if (failed > 0 || !botsSent) process.exitCode = 1;
+    const payments = bank === "VCBBANK" ? vcbPayments : [...mbPayments(rows, bots ? undefined : webhook?.accountNumber)];
+    const webhookSent = !webhook || await sendHistoryWebhooks(payments, webhook, webhookReceipts);
+    const botsSent = !bots || await notifyBots(payments, bots);
+    return webhookSent && botsSent;
 }
 
 function* mbPayments(rows: readonly Record<string, unknown>[], accountFilter?: string) {
@@ -91,9 +87,10 @@ function* mbPayments(rows: readonly Record<string, unknown>[], accountFilter?: s
     }
 }
 
-export async function runHistory(args: readonly string[], usage: string, worker?: WorkerGateway): Promise<void> {
+export async function runHistory(args: readonly string[], usage: string): Promise<void> {
     try {
-        await processHistory(args, usage, worker);
+        const job = prepareHistory(args, usage);
+        if (job && !await processHistory(job)) process.exitCode = 1;
     } catch (error) {
         console.error(error instanceof Error ? error.message : "Không xử lý được lịch sử giao dịch.");
         process.exitCode = 1;

@@ -3,13 +3,13 @@ import { appendFileSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync
 import { dirname } from "node:path";
 import type { PaymentTransaction } from "../payments/transaction";
 
-export function botReceiptKey(service: string, destination: string, payment: PaymentTransaction): string {
+export function deliveryReceiptKey(service: string, destination: string, payment: PaymentTransaction): string {
     return createHash("sha256").update(JSON.stringify([
         service, destination, payment.bank, payment.recipientAccount, payment.transactionId,
     ])).digest("hex");
 }
 
-export function openBotReceipts(path: string) {
+export function openDeliveryReceipts(path: string) {
     mkdirSync(dirname(path), { recursive: true });
     const lockPath = `${path}.lock`;
     let lock: number;
@@ -17,7 +17,7 @@ export function openBotReceipts(path: string) {
         lock = openSync(lockPath, "wx", 0o600);
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-            throw new Error("Sổ thông báo bot đang được sử dụng. Kiểm tra tiến trình đang chạy.");
+            throw new Error("Sổ ghi nhận lần gửi đang được sử dụng. Kiểm tra tiến trình đang chạy.");
         }
         throw error;
     }

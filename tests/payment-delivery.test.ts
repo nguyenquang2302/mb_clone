@@ -9,8 +9,8 @@ import { normalizeMbPayment } from "../src/banks/mb/payment";
 import { normalizeVcbPayment } from "../src/banks/vcb/payment";
 import { loadMbDeliveryConfig, loadMbHistoryOutputs, loadNamedHistoryGateway } from "../src/config/banks";
 import { loadPaymentEnvironment } from "../src/config/environment";
-import { botReceiptKey, openBotReceipts } from "../src/delivery/bot-receipts";
-import { sendHistoryWebhook, sendPaymentToCiCi } from "../src/delivery/cici";
+import { deliveryReceiptKey, openDeliveryReceipts } from "../src/delivery/receipts";
+import { sendHistoryWebhook, sendHistoryWebhooks, sendPaymentToCiCi } from "../src/delivery/cici";
 
 const env = {
     CICI_MB_ACCOUNT_NUMBER: "000123456789",
@@ -272,18 +272,18 @@ test("persists confirmed bot deliveries independently of other destinations", (t
     const file = join(dir, "receipts.log");
     const payment = normalizeMbPayment(fixture);
     assert.ok(payment);
-    const telegram = botReceiptKey("Telegram", "-100001", payment);
-    const discord = botReceiptKey("Discord", "100001", payment);
+    const telegram = deliveryReceiptKey("Telegram", "-100001", payment);
+    const discord = deliveryReceiptKey("Discord", "100001", payment);
 
-    const first = openBotReceipts(file);
+    const first = openDeliveryReceipts(file);
     try {
-        assert.throws(() => openBotReceipts(file), /đang được sử dụng/);
+        assert.throws(() => openDeliveryReceipts(file), /đang được sử dụng/);
         first.record(telegram);
     } finally {
         first.close();
     }
 
-    const second = openBotReceipts(file);
+    const second = openDeliveryReceipts(file);
     try {
         assert.equal(second.has(telegram), true);
         assert.equal(second.has(discord), false);
@@ -375,4 +375,39 @@ webhooks:
         bank: "VCBBANK", console: true, accountNumber: "000123456789",
     });
     assert.throws(() => loadNamedHistoryGateway("missing", dir, variables), /gateways/);
+});
+
+test("retries failed VCB webhooks without replaying successful deliveries", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "vcb-webhook-receipts-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const receiptsPath = join(dir, "receipts.log");
+    const sentIds: string[] = [];
+    let rejectSecond = true;
+    const server = createServer((request, response) => {
+        let body = "";
+        request.setEncoding("utf8");
+        request.on("data", (chunk: string) => { body += chunk; });
+        request.on("end", () => {
+            const id = JSON.parse(body).payment.transaction_id;
+            sentIds.push(id);
+            response.writeHead(id === "VCB-SECOND" && rejectSecond ? 503 : 204).end();
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+
+    const port = (server.address() as AddressInfo).port;
+    const target = { endpoint: new URL(`http://127.0.0.1:${port}/payments`) };
+    const payment = normalizeVcbPayment({
+        gate: "VCBBANK", transaction_id: "VCB-FIRST", account_receiver: "000123456789",
+        amount: 10000, content: "VCB EXPORT", date: "2026-12-06T10:30:00+07:00",
+    });
+    assert.ok(payment);
+    const payments = [payment, { ...payment, transactionId: "VCB-SECOND" }];
+    assert.equal(await sendHistoryWebhooks(payments, target, receiptsPath), false);
+
+    rejectSecond = false;
+    assert.equal(await sendHistoryWebhooks(payments, target, receiptsPath), true);
+    assert.equal(await sendHistoryWebhooks(payments, target, receiptsPath), true);
+    assert.deepEqual(sentIds, ["VCB-FIRST", "VCB-SECOND", "VCB-SECOND"]);
 });

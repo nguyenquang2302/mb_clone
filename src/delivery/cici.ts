@@ -1,5 +1,6 @@
 import type { MbDeliveryConfig, HistoryWebhookTarget } from "../config/banks";
 import type { PaymentTransaction } from "../payments/transaction";
+import { deliveryReceiptKey, openDeliveryReceipts } from "./receipts";
 
 const requestTimeoutMs = 15_000;
 const recordedCodes: Record<string, string> = {
@@ -69,6 +70,40 @@ export async function sendHistoryWebhook(payment: PaymentTransaction, target: Hi
         console.error("Gửi webhook thất bại hoặc hết thời gian chờ.");
     }
     return false;
+}
+
+export async function sendHistoryWebhooks(payments: readonly PaymentTransaction[], target: HistoryWebhookTarget,
+    receiptsPath?: string): Promise<boolean> {
+    const eligible = target.accountNumber === undefined ? payments :
+        payments.filter(payment => payment.recipientAccount === target.accountNumber);
+    let sent = 0;
+    let skipped = 0;
+    let failed = 0;
+    try {
+        const receipts = receiptsPath && eligible.length > 0 ? openDeliveryReceipts(receiptsPath) : undefined;
+        try {
+            for (const payment of eligible) {
+                const key = receipts ? deliveryReceiptKey("Webhook", target.endpoint.href, payment) : undefined;
+                if (key && receipts?.has(key)) {
+                    skipped++;
+                } else if (await sendHistoryWebhook(payment, target)) {
+                    if (key) receipts?.record(key);
+                    sent++;
+                } else {
+                    failed++;
+                }
+            }
+        } finally {
+            receipts?.close();
+        }
+    } catch (error) {
+        console.error(error instanceof Error ? error.message : "Không xử lý được sổ gửi webhook.");
+        return false;
+    }
+
+    const skippedText = skipped ? ` Bỏ qua ${skipped} giao dịch đã gửi.` : "";
+    console.log(`Webhook đã nhận ${sent} giao dịch. Gửi lỗi: ${failed}.${skippedText}`);
+    return failed === 0;
 }
 
 function postPayment(payment: PaymentTransaction, config: HistoryWebhookTarget): Promise<Response> {

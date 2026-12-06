@@ -1,5 +1,5 @@
 import type { PaymentTransaction } from "../payments/transaction";
-import { botReceiptKey, openBotReceipts } from "./bot-receipts";
+import { deliveryReceiptKey, openDeliveryReceipts } from "./receipts";
 
 export interface TelegramTarget {
     token: string;
@@ -95,14 +95,14 @@ export async function notifyBots(payments: readonly PaymentTransaction[], config
 
     let allSent = true;
     try {
-        const receipts = openBotReceipts(config.receiptsPath);
+        const receipts = openDeliveryReceipts(config.receiptsPath);
         try {
             for (const delivery of deliveries) {
                 let sent = 0;
                 let failed = 0;
                 let skipped = 0;
                 for (const payment of payments) {
-                    const key = botReceiptKey(delivery.name, delivery.destination, payment);
+                    const key = deliveryReceiptKey(delivery.name, delivery.destination, payment);
                     if (receipts.has(key)) {
                         skipped++;
                     } else if (await delivery.send(payment)) {

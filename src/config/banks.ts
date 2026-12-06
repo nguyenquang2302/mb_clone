@@ -212,13 +212,18 @@ function discordTarget(env: NodeJS.ProcessEnv, target: Record<string, unknown>):
     return { token, channelId };
 }
 
+export function deliveryReceiptsPath(workingDirectory = process.cwd(),
+    env = loadPaymentEnvironment(workingDirectory)): string {
+    const defaultPath = resolve(projectDirectory, ".bot-deliveries", "receipts.log");
+    return resolve(workingDirectory, env.CICI_BOT_RECEIPTS_PATH?.trim() || defaultPath);
+}
+
 function botTargets(env: NodeJS.ProcessEnv, workingDirectory: string, config: Record<string, unknown>,
     gateway: Record<string, unknown>, flags: OutputFlags): BotDeliveryConfig | undefined {
     if (!flags.telegram && !flags.discord) return;
 
-    const defaultPath = resolve(projectDirectory, ".bot-deliveries", "receipts.log");
     return {
-        receiptsPath: resolve(workingDirectory, env.CICI_BOT_RECEIPTS_PATH?.trim() || defaultPath),
+        receiptsPath: deliveryReceiptsPath(workingDirectory, env),
         ...(flags.telegram ? { telegram: telegramTarget(env, namedTarget(config.bots, gateway.telegram, "bots")) } : {}),
         ...(flags.discord ? { discord: discordTarget(env, namedTarget(config.bots, gateway.discord, "bots")) } : {}),
     };
