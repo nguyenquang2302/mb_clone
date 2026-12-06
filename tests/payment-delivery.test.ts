@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { normalizeMbPayment } from "../src/banks/mb/payment";
 import { loadMbDeliveryConfig, loadMbHistoryOutputs } from "../src/config/banks";
 import { loadPaymentEnvironment } from "../src/config/environment";
+import { botReceiptKey, openBotReceipts } from "../src/delivery/bot-receipts";
 import { sendMbHistoryWebhook, sendPaymentToCiCi } from "../src/delivery/cici";
 
 const env = {
@@ -232,4 +233,60 @@ webhooks:
             gate: "MBBANK",
         } },
     }]);
+});
+
+test("validates only the bot enabled by a gateway output override", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "mb-bot-config-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const file = join(dir, "banks.yml");
+    writeFileSync(file, `
+outputs: {console: false, webhook: false}
+gateways:
+  mb: {type: MBBANK, enabled: true, telegram: staff, discord: unused, outputs: {telegram: true}}
+webhooks: unused
+bots:
+  staff: {tokenEnv: TEST_TOKEN, chatIdEnv: TEST_CHAT_ID}
+  unused: {tokenEnv: UNSET_DISCORD_TOKEN, channelIdEnv: UNSET_DISCORD_CHANNEL}
+`);
+    const variables = {
+        CICI_BANK_CONFIG_PATH: file,
+        CICI_BOT_RECEIPTS_PATH: "bot-receipts.log",
+        TEST_TOKEN: "123456:fixture-only",
+        TEST_CHAT_ID: "-100001",
+    };
+    assert.deepEqual(loadMbHistoryOutputs(dir, variables), {
+        console: false,
+        bots: {
+            receiptsPath: join(dir, "bot-receipts.log"),
+            telegram: { token: "123456:fixture-only", chatId: "-100001" },
+        },
+    });
+    assert.throws(() => loadMbHistoryOutputs(dir, { ...variables, TEST_TOKEN: "" }), /Thiếu biến môi trường TEST_TOKEN/);
+    assert.equal(loadMbDeliveryConfig(variables, dir), null);
+});
+
+test("persists confirmed bot deliveries independently of other destinations", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "mb-receipts-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const file = join(dir, "receipts.log");
+    const payment = normalizeMbPayment(fixture);
+    assert.ok(payment);
+    const telegram = botReceiptKey("Telegram", "-100001", payment);
+    const discord = botReceiptKey("Discord", "100001", payment);
+
+    const first = openBotReceipts(file);
+    try {
+        assert.throws(() => openBotReceipts(file), /đang được sử dụng/);
+        first.record(telegram);
+    } finally {
+        first.close();
+    }
+
+    const second = openBotReceipts(file);
+    try {
+        assert.equal(second.has(telegram), true);
+        assert.equal(second.has(discord), false);
+    } finally {
+        second.close();
+    }
 });

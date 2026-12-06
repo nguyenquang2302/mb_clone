@@ -138,3 +138,4 @@ model.onnx
 main.wasm
 # Local gateway configuration
 /config/banks.yml
+/.bot-deliveries/

@@ -1,6 +1,8 @@
 outputs:
   console: true
   webhook: false
+  telegram: false
+  discord: false
 
 gateways:
   mb_bank_1:
@@ -8,6 +10,8 @@ gateways:
     enabled: true
     accountEnv: CICI_MB_ACCOUNT_NUMBER
     webhook: cici_mb
+    telegram: telegram_staff
+    discord: discord_staff
 
   vcb_bank_1:
     type: VCBBANK
@@ -21,3 +25,11 @@ webhooks:
   cici_mb:
     urlEnv: CICI_MB_PAYMENT_URL
     tokenEnv: CICI_MB_PAYMENT_TOKEN
+
+bots:
+  telegram_staff:
+    tokenEnv: CICI_TELEGRAM_BOT_TOKEN
+    chatIdEnv: CICI_TELEGRAM_CHAT_ID
+  discord_staff:
+    tokenEnv: CICI_DISCORD_BOT_TOKEN
+    channelIdEnv: CICI_DISCORD_CHANNEL_ID

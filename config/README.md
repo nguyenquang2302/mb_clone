@@ -31,7 +31,7 @@ npm.cmd run preview:mb -- "D:\bank\mb-history.json"
 
 Lệnh đầu in giao dịch mẫu. Lệnh thứ hai đọc file JSON giao dịch đã có, dạng mảng hoặc `{"transactions":[...]}`. Mỗi dòng có thể chứa `transactionDate`, `accountNumber`, `refNo`, `creditAmount`, `debitAmount` và `transactionDesc`. Console hiển thị bốn số cuối của tài khoản. Lệnh xem trước dùng được khi chưa cấu hình webhook.
 
-## Chọn console và webhook khi xử lý file giao dịch
+## Chọn đầu ra khi xử lý file giao dịch
 
 Sao chép `config/banks.example.yml` thành `config/banks.yml` nếu chưa có file. `npm.cmd run process:mb -- "D:\bank\mb-history.json"` đọc file giao dịch đã có rồi thực hiện các đầu ra trong `config/banks.yml`. Cài phụ thuộc dự án bằng `npm.cmd ci --include=dev` để dùng lệnh này. Để xem nhanh bằng Node.js, dùng `preview:mb`.
 
@@ -47,10 +47,12 @@ Chế độ `--history` xử lý file một lần rồi thoát.
 outputs:
   console: true
   webhook: false
+  telegram: false
+  discord: false
 ```
 
 - `console: true` in bảng lịch sử. `console: false` ẩn bảng.
-- `webhook: false` bỏ qua việc đọc URL, token và tài khoản dành cho webhook. Nếu cả hai đầu ra đều tắt, chương trình bỏ qua file giao dịch.
+- `webhook: false` bỏ qua việc đọc URL, token và tài khoản dành cho webhook. Nếu cả bốn đầu ra đều tắt, chương trình bỏ qua file giao dịch.
 - `webhook: true` gửi giao dịch tiền vào từ file đã chỉ định. Gateway trỏ tới một mục trong `webhooks`. Mục đó có thể dùng `url` trực tiếp hoặc `urlEnv`. Cả HTTP lẫn HTTPS và đường dẫn do anh chọn đều được dùng. Có thể bỏ `tokenEnv` nếu đầu nhận dùng URL đơn thuần.
 - Khi gửi vào CiCi, dùng URL và token tương ứng với đầu nhận đã cấu hình. CiCi áp dụng chính sách nhận kết nối ở phía Server.
 
@@ -71,3 +73,30 @@ webhooks:
 ```
 
 Bộ xử lý ưu tiên biến hệ thống, rồi đọc `.env` của thư mục làm việc hoặc thư mục dự án. Nếu file nằm ở vị trí khác, đặt `CICI_ENV_PATH` trong PowerShell hoặc môi trường Windows Service bằng đường dẫn tuyệt đối, ví dụ `D:\mb\.env`. Dùng tên file `.env` khi lưu từ trình soạn thảo Windows.
+
+### Thông báo Telegram và Discord
+
+Đặt `telegram: true` hoặc `discord: true` trong `outputs`. Có thể tắt ba đầu ra còn lại. Gateway chỉ cần trỏ tới tên bot của đầu ra đã bật trong khối `bots`. Ví dụ sau chỉ bật Telegram.
+
+```yaml
+outputs:
+  console: false
+  webhook: false
+  telegram: true
+  discord: false
+gateways:
+  mb_bank_1:
+    type: MBBANK
+    enabled: true
+    telegram: telegram_staff
+bots:
+  telegram_staff:
+    tokenEnv: CICI_TELEGRAM_BOT_TOKEN
+    chatIdEnv: CICI_TELEGRAM_CHAT_ID
+```
+
+Với Discord, dùng `outputs.discord: true`, trỏ `gateways.mb_bank_1.discord` tới mục bot và khai báo `tokenEnv` cùng `channelIdEnv` như trong `banks.example.yml`. ID và token lấy từ `.env`. Bot cần quyền gửi tin trong chat hoặc kênh đã chọn.
+
+Có thể khai báo `outputs` riêng trong gateway để ghi đè từng cờ của cấu hình chung. Bản này xử lý file lịch sử MB. Các khai báo VCB và TPBank có thể được giữ ở trạng thái tắt.
+
+Bot gửi giao dịch tiền vào hợp lệ, hiển thị số tiền, mã giao dịch, thời gian và bốn số cuối của tài khoản. Chương trình dùng sổ `.bot-deliveries/receipts.log` để bỏ qua các giao dịch đã được bot xác nhận ở từng chat hoặc kênh. Có thể đặt đường dẫn khác qua `CICI_BOT_RECEIPTS_PATH`. Nếu tiến trình bị dừng cưỡng bức và còn file `.lock`, chỉ xóa file khóa sau khi xác nhận tiến trình đã dừng.

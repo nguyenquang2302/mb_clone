@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
+import type { DiscordTarget, TelegramTarget } from "../delivery/bots";
 import { loadPaymentEnvironment, projectDirectory } from "./environment";
 
 export interface MbWebhookTarget {
@@ -88,46 +89,55 @@ function readBankConfiguration(env: NodeJS.ProcessEnv, workingDirectory: string)
     }
 }
 
-function readOutputs(config: Record<string, unknown> | undefined, defaults: { console: boolean; webhook: boolean }) {
-    const outputs = config?.outputs;
+type OutputFlags = { console: boolean; webhook: boolean; telegram: boolean; discord: boolean };
+
+const historyDefaults: OutputFlags = { console: true, webhook: false, telegram: false, discord: false };
+
+function readOutputs(outputs: unknown, defaults: OutputFlags): OutputFlags {
     if (outputs === undefined) return defaults;
-    if (!record(outputs) ||
-        (outputs.console !== undefined && typeof outputs.console !== "boolean") ||
-        (outputs.webhook !== undefined && typeof outputs.webhook !== "boolean")) {
-        throw new Error("outputs.console và outputs.webhook dùng true hoặc false.");
+    if (!record(outputs)) throw new Error("outputs phải là một đối tượng YAML.");
+
+    const flags = { ...defaults };
+    for (const name of ["console", "webhook", "telegram", "discord"] as const) {
+        const value = outputs[name];
+        if (value === undefined) continue;
+        if (typeof value !== "boolean") throw new Error(`outputs.${name} dùng true hoặc false.`);
+        flags[name] = value;
     }
-    return { console: outputs.console ?? defaults.console, webhook: outputs.webhook ?? defaults.webhook };
+    return flags;
 }
 
-function activeMbRoute(config: Record<string, unknown>) {
+function activeMbGateway(config: Record<string, unknown>) {
     if (!record(config.gateways)) throw new Error("Cấu hình ngân hàng cần khối gateways.");
     const gateways = Object.entries(config.gateways).map(([name, gateway]) => {
         if (!record(gateway) || typeof gateway.type !== "string" || typeof gateway.enabled !== "boolean") {
             throw new Error(`Gateway ${name} cần type và enabled hợp lệ.`);
         }
-        return { name, gateway };
+        return gateway;
     });
-    const enabled = gateways.filter(({ gateway }) => gateway.enabled === true);
+    const enabled = gateways.filter(gateway => gateway.enabled === true);
     if (enabled.length === 0) return null;
-    if (enabled.length !== 1 || enabled[0].gateway.type !== "MBBANK") {
+    if (enabled.length !== 1 || enabled[0].type !== "MBBANK") {
         throw new Error("Worker phiên bản này hỗ trợ một gateway MBBANK đang bật.");
     }
 
-    const { name, gateway } = enabled[0];
-    if (!record(config.webhooks) || typeof gateway.webhook !== "string" ||
-        !Object.hasOwn(config.webhooks, gateway.webhook)) {
-        throw new Error(`Gateway ${name} cần trỏ tới một mục trong webhooks.`);
+    return enabled[0];
+}
+
+function namedTarget(group: unknown, alias: unknown, field: string): Record<string, unknown> {
+    if (!record(group) || typeof alias !== "string" || !Object.hasOwn(group, alias)) {
+        throw new Error(`Kiểm tra tên đầu nhận đã chọn trong ${field}.`);
     }
-    const webhook = config.webhooks[gateway.webhook];
-    if (!record(webhook)) throw new Error(`Webhook của gateway ${name} không hợp lệ.`);
-    return { gateway, webhook };
+    const target = group[alias];
+    if (!record(target)) throw new Error(`Cấu hình đầu nhận trong ${field} không hợp lệ.`);
+    return target;
 }
 
 export function loadMbDeliveryConfig(env?: NodeJS.ProcessEnv, workingDirectory = process.cwd()):
     (MbDeliveryConfig & { showConsole: boolean }) | null {
     const variables = env ?? loadPaymentEnvironment(workingDirectory);
     const config = readBankConfiguration(variables, workingDirectory);
-    const outputs = readOutputs(config, { console: false, webhook: true });
+    const outputs = readOutputs(config?.outputs, { ...historyDefaults, console: false, webhook: true });
     if (!outputs.webhook) return null;
 
     if (!config) {
@@ -136,26 +146,20 @@ export function loadMbDeliveryConfig(env?: NodeJS.ProcessEnv, workingDirectory =
             showConsole: outputs.console,
         };
     }
-    const route = activeMbRoute(config);
-    if (!route) return null;
+    const gateway = activeMbGateway(config);
+    if (!gateway) return null;
 
+    const webhook = namedTarget(config.webhooks, gateway.webhook, "webhooks");
     return {
-        ...resolveDelivery(variables, route.gateway.accountEnv, route.webhook.urlEnv, route.webhook.tokenEnv),
+        ...resolveDelivery(variables, gateway.accountEnv, webhook.urlEnv, webhook.tokenEnv),
         showConsole: outputs.console,
     };
 }
 
-export function loadMbHistoryOutputs(workingDirectory = process.cwd(),
-    variables = loadPaymentEnvironment(workingDirectory)): { console: boolean; webhook?: MbWebhookTarget } {
-    const config = readBankConfiguration(variables, workingDirectory);
-    const outputs = readOutputs(config, { console: true, webhook: false });
-    if (!outputs.webhook || !config) return { console: outputs.console };
-    const route = activeMbRoute(config);
-    if (route === null) return { console: outputs.console };
-
-    const { gateway, webhook } = route;
+function historyWebhook(env: NodeJS.ProcessEnv, gateway: Record<string, unknown>,
+    webhook: Record<string, unknown>): MbWebhookTarget {
     const url = typeof webhook.url === "string" && webhook.url.trim()
-        ? webhook.url.trim() : readEnv(variables, webhook.urlEnv, "urlEnv");
+        ? webhook.url.trim() : readEnv(env, webhook.urlEnv, "urlEnv");
     let endpoint: URL;
     try {
         endpoint = new URL(url);
@@ -167,12 +171,73 @@ export function loadMbHistoryOutputs(workingDirectory = process.cwd(),
     }
 
     const accountNumber = gateway.accountEnv === undefined ? undefined :
-        readEnv(variables, gateway.accountEnv, "accountEnv");
+        readEnv(env, gateway.accountEnv, "accountEnv");
     if (accountNumber !== undefined && !/^[0-9]{6,19}$/.test(accountNumber)) {
         throw new Error("Số tài khoản cấu hình webhook cần có 6–19 chữ số.");
     }
 
-    const token = webhook.tokenEnv === undefined ? undefined : readEnv(variables, webhook.tokenEnv, "tokenEnv");
+    const token = webhook.tokenEnv === undefined ? undefined : readEnv(env, webhook.tokenEnv, "tokenEnv");
     if (token !== undefined && /[\r\n]/.test(token)) throw new Error("Token webhook không được xuống dòng.");
-    return { console: outputs.console, webhook: { endpoint, accountNumber, token } };
+    return { endpoint, accountNumber, token };
+}
+
+function telegramTarget(env: NodeJS.ProcessEnv, target: Record<string, unknown>): TelegramTarget {
+    const token = readEnv(env, target.tokenEnv, "telegram.tokenEnv");
+    if (!/^\d+:[A-Za-z0-9_-]+$/.test(token)) throw new Error("Token Telegram không hợp lệ.");
+    const chatId = readEnv(env, target.chatIdEnv, "telegram.chatIdEnv");
+    if (!/^-?\d{1,20}$/.test(chatId)) throw new Error("Chat ID Telegram phải là ID dạng số.");
+    return { token, chatId };
+}
+
+function discordTarget(env: NodeJS.ProcessEnv, target: Record<string, unknown>): DiscordTarget {
+    const token = readEnv(env, target.tokenEnv, "discord.tokenEnv");
+    if (!/^[A-Za-z0-9._-]+$/.test(token)) throw new Error("Token Discord không hợp lệ.");
+    const channelId = readEnv(env, target.channelIdEnv, "discord.channelIdEnv");
+    if (!/^\d{1,20}$/.test(channelId)) throw new Error("Channel ID Discord phải là ID dạng số.");
+    return { token, channelId };
+}
+
+interface MbHistoryOutputs {
+    console: boolean;
+    webhook?: MbWebhookTarget;
+    bots?: {
+        telegram?: TelegramTarget;
+        discord?: DiscordTarget;
+        receiptsPath: string;
+    };
+}
+
+export function loadMbHistoryOutputs(workingDirectory = process.cwd(),
+    variables = loadPaymentEnvironment(workingDirectory)): MbHistoryOutputs {
+    const config = readBankConfiguration(variables, workingDirectory);
+    const defaults = readOutputs(config?.outputs, historyDefaults);
+    if (!config) return { console: defaults.console };
+
+    const hasGatewayOverrides = record(config.gateways) && Object.values(config.gateways).some(
+        gateway => record(gateway) && gateway.enabled === true && gateway.outputs !== undefined,
+    );
+    if (!hasGatewayOverrides && !defaults.webhook && !defaults.telegram && !defaults.discord) {
+        return { console: defaults.console };
+    }
+
+    const gateway = activeMbGateway(config);
+    if (!gateway) return { console: defaults.console };
+    const flags = readOutputs(gateway.outputs, defaults);
+    const outputs: MbHistoryOutputs = { console: flags.console };
+    if (flags.webhook) {
+        outputs.webhook = historyWebhook(variables, gateway, namedTarget(config.webhooks, gateway.webhook, "webhooks"));
+    }
+    if (flags.telegram || flags.discord) {
+        outputs.bots = {
+            receiptsPath: resolve(workingDirectory,
+                variables.CICI_BOT_RECEIPTS_PATH?.trim() || resolve(projectDirectory, ".bot-deliveries", "receipts.log")),
+        };
+        if (flags.telegram) {
+            outputs.bots.telegram = telegramTarget(variables, namedTarget(config.bots, gateway.telegram, "bots"));
+        }
+        if (flags.discord) {
+            outputs.bots.discord = discordTarget(variables, namedTarget(config.bots, gateway.discord, "bots"));
+        }
+    }
+    return outputs;
 }
