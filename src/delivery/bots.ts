@@ -1,4 +1,5 @@
 import type { PaymentTransaction } from "../payments/transaction";
+import { botReceiptKey, openBotReceipts } from "./bot-receipts";
 
 export interface TelegramTarget {
     token: string;
@@ -8,6 +9,12 @@ export interface TelegramTarget {
 export interface DiscordTarget {
     token: string;
     channelId: string;
+}
+
+export interface BotDeliveryConfig {
+    telegram?: TelegramTarget;
+    discord?: DiscordTarget;
+    receiptsPath: string;
 }
 
 const vnd = new Intl.NumberFormat("vi-VN");
@@ -64,4 +71,57 @@ export function sendDiscord(payment: PaymentTransaction, target: DiscordTarget):
         content: transactionMessage(payment),
         allowed_mentions: { parse: [] },
     }, `Bot ${target.token}`);
+}
+
+export async function notifyBots(payments: readonly PaymentTransaction[], config: BotDeliveryConfig): Promise<boolean> {
+    if (payments.length === 0) return true;
+
+    const { telegram, discord } = config;
+    const deliveries: {
+        name: "Telegram" | "Discord";
+        destination: string;
+        send(payment: PaymentTransaction): Promise<boolean>;
+    }[] = [];
+    if (telegram) deliveries.push({
+        name: "Telegram",
+        destination: telegram.chatId,
+        send: payment => sendTelegram(payment, telegram),
+    });
+    if (discord) deliveries.push({
+        name: "Discord",
+        destination: discord.channelId,
+        send: payment => sendDiscord(payment, discord),
+    });
+
+    let allSent = true;
+    try {
+        const receipts = openBotReceipts(config.receiptsPath);
+        try {
+            for (const delivery of deliveries) {
+                let sent = 0;
+                let failed = 0;
+                let skipped = 0;
+                for (const payment of payments) {
+                    const key = botReceiptKey(delivery.name, delivery.destination, payment);
+                    if (receipts.has(key)) {
+                        skipped++;
+                    } else if (await delivery.send(payment)) {
+                        receipts.record(key);
+                        sent++;
+                    } else {
+                        failed++;
+                    }
+                }
+                if (failed > 0) allSent = false;
+                const skippedText = skipped ? ` Bỏ qua ${skipped} giao dịch đã báo.` : "";
+                console.log(`${delivery.name} đã nhận ${sent} giao dịch. Gửi lỗi: ${failed}.${skippedText}`);
+            }
+        } finally {
+            receipts.close();
+        }
+    } catch (error) {
+        console.error(error instanceof Error ? error.message : "Không xử lý được sổ thông báo bot.");
+        return false;
+    }
+    return allSent;
 }

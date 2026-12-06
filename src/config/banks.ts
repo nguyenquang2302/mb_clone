@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
-import type { DiscordTarget, TelegramTarget } from "../delivery/bots";
+import type { BotDeliveryConfig, DiscordTarget, TelegramTarget } from "../delivery/bots";
 import { loadPaymentEnvironment, projectDirectory } from "./environment";
 
 export interface MbWebhookTarget {
@@ -133,8 +133,13 @@ function namedTarget(group: unknown, alias: unknown, field: string): Record<stri
     return target;
 }
 
-export function loadMbDeliveryConfig(env?: NodeJS.ProcessEnv, workingDirectory = process.cwd()):
-    (MbDeliveryConfig & { showConsole: boolean }) | null {
+interface MbWorkerConfig extends MbDeliveryConfig {
+    showConsole: boolean;
+    bots?: BotDeliveryConfig;
+    botConfigError?: string;
+}
+
+export function loadMbDeliveryConfig(env?: NodeJS.ProcessEnv, workingDirectory = process.cwd()): MbWorkerConfig | null {
     const variables = env ?? loadPaymentEnvironment(workingDirectory);
     const config = readBankConfiguration(variables, workingDirectory);
     const outputs = readOutputs(config?.outputs, { ...historyDefaults, console: false, webhook: true });
@@ -150,10 +155,17 @@ export function loadMbDeliveryConfig(env?: NodeJS.ProcessEnv, workingDirectory =
     if (!gateway) return null;
 
     const webhook = namedTarget(config.webhooks, gateway.webhook, "webhooks");
-    return {
+    const delivery = {
         ...resolveDelivery(variables, gateway.accountEnv, webhook.urlEnv, webhook.tokenEnv),
         showConsole: outputs.console,
     };
+    try {
+        const flags = readOutputs(gateway.outputs, outputs);
+        return { ...delivery, bots: botTargets(variables, workingDirectory, config, gateway, flags) };
+    } catch (error) {
+        // Optional notifications must not prevent the worker from settling payments.
+        return { ...delivery, botConfigError: error instanceof Error ? error.message : "Cấu hình bot không hợp lệ." };
+    }
 }
 
 function historyWebhook(env: NodeJS.ProcessEnv, gateway: Record<string, unknown>,
@@ -197,14 +209,22 @@ function discordTarget(env: NodeJS.ProcessEnv, target: Record<string, unknown>):
     return { token, channelId };
 }
 
+function botTargets(env: NodeJS.ProcessEnv, workingDirectory: string, config: Record<string, unknown>,
+    gateway: Record<string, unknown>, flags: OutputFlags): BotDeliveryConfig | undefined {
+    if (!flags.telegram && !flags.discord) return;
+
+    const defaultPath = resolve(projectDirectory, ".bot-deliveries", "receipts.log");
+    return {
+        receiptsPath: resolve(workingDirectory, env.CICI_BOT_RECEIPTS_PATH?.trim() || defaultPath),
+        ...(flags.telegram ? { telegram: telegramTarget(env, namedTarget(config.bots, gateway.telegram, "bots")) } : {}),
+        ...(flags.discord ? { discord: discordTarget(env, namedTarget(config.bots, gateway.discord, "bots")) } : {}),
+    };
+}
+
 interface MbHistoryOutputs {
     console: boolean;
     webhook?: MbWebhookTarget;
-    bots?: {
-        telegram?: TelegramTarget;
-        discord?: DiscordTarget;
-        receiptsPath: string;
-    };
+    bots?: BotDeliveryConfig;
 }
 
 export function loadMbHistoryOutputs(workingDirectory = process.cwd(),
@@ -227,17 +247,7 @@ export function loadMbHistoryOutputs(workingDirectory = process.cwd(),
     if (flags.webhook) {
         outputs.webhook = historyWebhook(variables, gateway, namedTarget(config.webhooks, gateway.webhook, "webhooks"));
     }
-    if (flags.telegram || flags.discord) {
-        outputs.bots = {
-            receiptsPath: resolve(workingDirectory,
-                variables.CICI_BOT_RECEIPTS_PATH?.trim() || resolve(projectDirectory, ".bot-deliveries", "receipts.log")),
-        };
-        if (flags.telegram) {
-            outputs.bots.telegram = telegramTarget(variables, namedTarget(config.bots, gateway.telegram, "bots"));
-        }
-        if (flags.discord) {
-            outputs.bots.discord = discordTarget(variables, namedTarget(config.bots, gateway.discord, "bots"));
-        }
-    }
+    const bots = botTargets(variables, workingDirectory, config, gateway, flags);
+    if (bots) outputs.bots = bots;
     return outputs;
 }

@@ -2,7 +2,9 @@ import MB from "./MB";
 import "dotenv/config";
 import { normalizeMbPayment, type MbTransaction } from "./banks/mb/payment";
 import { loadMbDeliveryConfig } from "./config/banks";
+import { notifyBots } from "./delivery/bots";
 import { sendPaymentToCiCi } from "./delivery/cici";
+import type { PaymentTransaction } from "./payments/transaction";
 import { printHistory } from "./tools/preview-mb-history.cjs";
 
 // CiCi Billing FIX201 — MB Bank worker. Server là nguồn sự thật về thanh toán.
@@ -15,6 +17,9 @@ if (loadedConfig === null) {
 }
 const deliveryConfig = loadedConfig;
 const receiverAccount = deliveryConfig.accountNumber;
+if (deliveryConfig.botConfigError) {
+    console.error(`⚠️ Thông báo bot: ${deliveryConfig.botConfigError}`);
+}
 
 if (!username || !password) throw new Error("Thiếu MB_USERNAME hoặc MB_PASSWORD");
 
@@ -69,6 +74,7 @@ async function runOnce(): Promise<void> {
     try {
         const transactions = await getTodayTransactions();
         if (deliveryConfig.showConsole) printHistory(transactions, "Lịch sử MB hôm nay");
+        const paymentsForBots: PaymentTransaction[] = [];
         let sent = 0;
         let recorded = 0;
         for (const tx of transactions) {
@@ -76,9 +82,12 @@ async function runOnce(): Promise<void> {
             if (!Number.isFinite(amount) || amount <= 0) continue; // Không gửi tiền ra.
             sent++;
             const payment = normalizeMbPayment(tx);
-            if (payment && await sendPaymentToCiCi(payment, deliveryConfig)) recorded++;
+            if (!payment) continue;
+            if (deliveryConfig.bots) paymentsForBots.push(payment);
+            if (await sendPaymentToCiCi(payment, deliveryConfig)) recorded++;
         }
         console.log(`📊 Giao dịch tiền vào: ${sent} | Server xác nhận đã ghi nhận/đối soát: ${recorded}`);
+        if (deliveryConfig.bots) await notifyBots(paymentsForBots, deliveryConfig.bots);
     } catch {
         console.error("❌ Lỗi vòng kiểm tra MB; sẽ thử lại vòng sau.");
     }
@@ -87,7 +96,7 @@ async function runOnce(): Promise<void> {
 async function loop(): Promise<void> {
     console.log("🏦 CICI MB PAYMENT SERVICE | 60 giây | Chống trùng: CiCi Billing Database");
     console.log(`Tài khoản nhận: ****${receiverAccount.slice(-4)} | Truy vấn trực tiếp`);
-    // Không chạy nhiều vòng chồng nhau. Không đánh dấu đã gửi vĩnh viễn tại worker.
+    // Không chạy nhiều vòng chồng nhau. CiCi chịu trách nhiệm chống cộng tiền trùng.
     while (true) {
         await runOnce();
         await sleep(CHECK_INTERVAL);

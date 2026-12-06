@@ -290,3 +290,26 @@ test("persists confirmed bot deliveries independently of other destinations", (t
         second.close();
     }
 });
+
+test("enables worker bots while keeping CiCi available when bot configuration is incomplete", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "mb-worker-bots-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "banks.yml");
+    writeFileSync(path, `
+outputs: {webhook: true, discord: true}
+gateways:
+  mb: {type: MBBANK, enabled: true, accountEnv: CICI_MB_ACCOUNT_NUMBER, webhook: cici, discord: staff}
+webhooks:
+  cici: {urlEnv: CICI_MB_PAYMENT_URL, tokenEnv: CICI_MB_PAYMENT_TOKEN}
+bots:
+  staff: {tokenEnv: D_TOKEN, channelIdEnv: D_CHANNEL}
+`);
+    const variables = { ...env, CICI_BANK_CONFIG_PATH: path, D_CHANNEL: "123456" };
+    const valid = loadMbDeliveryConfig({ ...variables, D_TOKEN: "fixture.discord.token" }, dir);
+    assert.deepEqual(valid?.bots?.discord, { token: "fixture.discord.token", channelId: "123456" });
+
+    const missingToken = loadMbDeliveryConfig(variables, dir);
+    assert.equal(missingToken?.endpoint.href, env.CICI_MB_PAYMENT_URL);
+    assert.equal(missingToken?.bots, undefined);
+    assert.match(missingToken?.botConfigError ?? "", /Thiếu biến môi trường D_TOKEN/);
+});

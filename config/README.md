@@ -18,6 +18,8 @@ Bản này chạy một gateway `MBBANK`. Có thể lưu khai báo VCB hoặc TP
 
 Worker CiCi gửi tới đường dẫn `/api/mb/payment` qua HTTPS hoặc HTTP loopback nếu cùng máy CiCi Server. Với CA nội bộ, đặt `NODE_EXTRA_CA_CERTS` trong môi trường dịch vụ trước lúc Node khởi động. CiCi chịu trách nhiệm chống cộng ví hoặc thanh toán trùng. Khi gửi lặp, worker giữ nguyên mã giao dịch.
 
+Khi worker đang chạy, có thể bật `outputs.telegram` hoặc `outputs.discord` để gửi thông báo cho giao dịch tiền vào sau bước xử lý CiCi. Cấu hình bot và sổ chống gửi trùng dùng chung với chế độ đọc file ở bên dưới. Nếu cấu hình bot thiếu, worker báo lỗi của bot và vẫn đối soát qua CiCi.
+
 Chạy `npm run test:payments` để kiểm tra cấu hình, định dạng giao dịch và phản hồi webhook với đầu nhận loopback thử nghiệm.
 
 ## Xem lịch sử MB trên console
