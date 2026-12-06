@@ -20,7 +20,7 @@ Chạy `npm run test:payments` để kiểm tra cấu hình, định dạng giao
 
 ## Xem lịch sử MB trên console
 
-Lệnh xem trước đọc file cục bộ và chạy riêng với worker thanh toán. Mở PowerShell trong thư mục dự án.
+Lệnh xem trước chỉ cần Node.js để đọc file cục bộ và chạy riêng với worker thanh toán. Mở PowerShell trong thư mục dự án.
 
 ```powershell
 npm.cmd run preview:mb

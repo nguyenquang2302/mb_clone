@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+const { readFileSync } = require("node:fs");
 
 const example = [
     {
@@ -18,19 +18,19 @@ const example = [
 ];
 const vnd = new Intl.NumberFormat("vi-VN");
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readHistory(path: string): unknown[] {
-    let source: string;
+function readHistory(path) {
+    let source;
     try {
         source = readFileSync(path, "utf8");
     } catch {
         throw new Error("Không đọc được file lịch sử MB. Kiểm tra đường dẫn và quyền đọc.");
     }
 
-    let data: unknown;
+    let data;
     try {
         data = JSON.parse(source.replace(/^\uFEFF/, ""));
     } catch {
@@ -44,18 +44,18 @@ function readHistory(path: string): unknown[] {
     return rows;
 }
 
-function text(value: unknown): string {
+function text(value) {
     if (typeof value !== "string" && typeof value !== "number") return "—";
     return String(value).replace(/\p{Cc}+/gu, " ").trim() || "—";
 }
 
-function money(value: unknown): string {
+function money(value) {
     if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value.trim()))) return "—";
     const amount = Number(value);
     return Number.isSafeInteger(amount) && amount > 0 ? vnd.format(amount) : "—";
 }
 
-function preview(path?: string): void {
+function preview(path) {
     const rows = path ? readHistory(path) : example;
     const table = rows.map((row, index) => {
         if (!isRecord(row)) throw new Error(`Giao dịch số ${index + 1} cần là đối tượng JSON.`);
