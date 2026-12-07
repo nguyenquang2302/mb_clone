@@ -116,6 +116,8 @@ Bot gửi giao dịch tiền vào hợp lệ, hiển thị số tiền, mã giao
 
 ## Đọc file lịch sử VCB
 
+Worker VCB dùng `getTransactionsHistory()` trong `src/banks/vcb/history.ts` để đọc file. `src/banks/vcb/VCB.ts` là mã tham khảo từ Payment Service và được đặt ngoài cấu hình build của dự án này.
+
 1. Trong `config/banks.yml`, thêm mục `vcb_bank_1` từ file mẫu và đặt `enabled: true`. `source: file` cho phép lưu mục VCB cùng cấu hình worker MB.
 2. Đặt `CICI_VCB_ACCOUNT_NUMBER` trong `.env` để gắn các bản ghi VCB gốc với tài khoản nhận. Giữ số 0 đầu tài khoản. Nếu chỉ nhập bản ghi đã chuẩn hóa có `account_receiver`, có thể lược bỏ `accountEnv` khỏi gateway.
 3. Chọn đầu ra trong `outputs` của gateway, ví dụ chỉ bật `console`. Khi bật webhook, đặt URL và token của đầu nhận VCB trong `.env`. Đường dẫn nhận VCB của CiCi là `/api/vcb/payment`.
