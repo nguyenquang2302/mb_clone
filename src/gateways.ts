@@ -53,3 +53,18 @@ export function launchGateways(bank?: PaymentBank): void {
         process.exitCode = 1;
     });
 }
+
+export function checkGateways(): void {
+    try {
+        const plan = loadGatewayPlan();
+        for (const job of plan.jobs) {
+            console.log("[" + job.name + "] " + job.bank + " | " + (job.intervalMs / 1000) + " giây");
+        }
+        for (const error of plan.errors) console.error("[" + error.name + "] " + error.message);
+        console.log("Gateway hợp lệ: " + plan.jobs.length + " | Lỗi cấu hình: " + plan.errors.length);
+        if (plan.errors.length) process.exitCode = 1;
+    } catch {
+        console.error("Không đọc được cấu hình gateway.");
+        process.exitCode = 1;
+    }
+}

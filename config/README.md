@@ -126,15 +126,15 @@ Worker VCB dùng `getTransactionsHistory()` trong `src/banks/vcb/history.ts` đ�
 npx.cmd tsx .\src\main.ts --history "D:\mb\vcb-history.json" --gateway vcb_bank_1
 ```
 
-Worker trong `src/banks/vcb/worker.ts` kiểm tra file ngay khi khởi động, sau đó chờ 60 giây giữa các vòng. Worker dùng gateway `vcb_bank_1` theo mặc định.
+Worker trong `src/banks/vcb/worker.ts` kiểm tra file ngay khi khởi động, sau đó chờ theo `intervalSec` (mặc định 60 giây). Main dùng các gateway VCB nguồn file đang bật; khai báo `historyPath` cho từng gateway.
 
 ```powershell
-npm.cmd run worker:vcb -- "D:\mb\vcb-history.json"
+npm.cmd run worker:vcb
 ```
 
 Worker xử lý khi file thay đổi hoặc vòng trước còn đầu ra lỗi. Webhook của worker và các bot lưu lần gửi đã được xác nhận theo từng đầu nhận trong sổ dùng chung. Giữ các giao dịch chưa gửi xong trong file cho đến khi đầu nhận xác nhận. Dùng `Ctrl+C` để dừng worker.
 
-Nếu gateway VCB mang tên khác, thêm `--gateway tên-gateway` sau đường dẫn. Thêm `--once` ở cuối lệnh để chạy một vòng rồi thoát.
+Nếu chỉ muốn xử lý file một lần, dùng lệnh `main.ts --history` và `--gateway` ở trên. Worker định kỳ nhận cấu hình từ Main, không nhận tham số đường dẫn.
 
 Bộ nhập nhận mảng giao dịch hoặc đối tượng chứa mảng `transactions`. Ví dụ sau dùng tên trường của Payment Service.
 
@@ -162,3 +162,11 @@ pnpm exec tsx .\src\main.ts
 ```
 
 Main đọc YAML và .env đúng một lần. Không có YAML thì giữ các biến MB cũ. Để chạy nhiều tài khoản MB, tạo các gateway có tên khác nhau và trỏ accountEnv, usernameEnv, passwordEnv tới biến môi trường riêng. Không cấu hình trùng tài khoản. Mỗi gateway có intervalSec riêng (mặc định 60). Các đầu ra được kế thừa từ outputs và có thể ghi đè theo gateway. VCB chỉ hỗ trợ source: file với historyPath. Nếu gateway lỗi cấu hình hoặc chưa có worker được hỗ trợ, main ghi lỗi riêng và vẫn khởi động các gateway hợp lệ. Ctrl+C dừng các vòng lặp. Các entrypoint mb-payment-worker.ts và vcb-payment-worker.ts vẫn chạy theo từng loại nếu cần; không chạy trùng với main.
+
+Kiểm tra cấu hình mà không khởi động worker hoặc kết nối ngân hàng:
+
+```powershell
+pnpm exec tsx .\src\main.ts --check-config
+```
+
+Các entrypoint worker riêng không nhận tham số. `worker:vcb` dùng `historyPath` của gateway trong YAML.

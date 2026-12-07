@@ -13,7 +13,7 @@
     "test:payments": "node --require ts-node/register --test tests/payment-delivery.test.ts",
     "preview:mb": "node src/tools/preview-mb-history.cjs",
     "process:mb": "node --require ts-node/register src/tools/process-history.ts",
-    "worker:vcb": "node --require ts-node/register src/banks/vcb/worker.ts"
+    "worker:vcb": "tsx src/vcb-payment-worker.ts"
   },
   "repository": {
     "type": "git",
