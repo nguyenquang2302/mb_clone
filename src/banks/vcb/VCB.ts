@@ -13,7 +13,7 @@ import { Encrypt } from './encrypt';
 import { axios } from 'src/shards/helpers/axios';
 
 @Injectable()
-export class VCBBankService extends Gate {
+export class VCB extends Gate {
   private encrypt = new Encrypt();
   private sessionId: string | null = null;
   private cif: string | null = null;
