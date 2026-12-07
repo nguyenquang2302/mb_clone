@@ -23,8 +23,7 @@
  */
 
 import Jimp from "jimp";
-import moment from "moment";
-
+import moment = require("moment");
 /**
  * Gets the current time in a specific format
  * @returns {string} The current time in format YYYYMMDDHHmmss + milliseconds (truncated)

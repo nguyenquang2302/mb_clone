@@ -1,0 +1,1 @@
+import "./banks/vcb/worker";

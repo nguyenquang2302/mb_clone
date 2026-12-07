@@ -1,86 +1,110 @@
-import { stat } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
+import MB from "./VCB";
+import "dotenv/config";
+import { normalizeMbPayment, type MbTransaction } from "./payment";
+import { loadMbDeliveryConfig } from "../../config/banks";
 import { notifyBots } from "../../delivery/bots";
-import { sendHistoryWebhooks } from "../../delivery/cici";
-import { prepareHistory, type HistoryJob } from "../../history/process";
-import { getTransactionsHistory, printVcbHistory } from "./history";
+import { sendPaymentToCiCi } from "../../delivery/cici";
+import type { PaymentTransaction } from "../../payments/transaction";
+import { printMbHistory } from "./history";
 
-const checkIntervalMs = 60_000;
-const timeZone = "Asia/Ho_Chi_Minh";
-const usage = 'npm run worker:vcb -- "đường dẫn file JSON" [--gateway tên-gateway] [--once]';
-
-function sleep(signal: AbortSignal): Promise<void> {
-    return delay(checkIntervalMs, undefined, { signal });
+// CiCi Billing FIX201 — MB Bank worker. Server là nguồn sự thật về thanh toán.
+const username = process.env.VCB_USERNAME || "";
+const password = process.env.VCB_PASSWORD || "";
+const deviceId = process.env.VCB_DEVICE_ID || "";
+const loadedConfig = loadMbDeliveryConfig();
+if (loadedConfig === null) {
+    console.log("Luồng VCB Bank đang tắt trong cấu hình.");
+    process.exit(0);
+}
+const deliveryConfig = loadedConfig;
+const receiverAccount = deliveryConfig.accountNumber;
+if (deliveryConfig.botConfigError) {
+    console.error(`⚠️ Thông báo bot: ${deliveryConfig.botConfigError}`);
 }
 
-async function getFileVersion(path: string): Promise<string> {
-    const file = await stat(path);
-    if (!file.isFile()) throw new Error("Đường dẫn lịch sử VCB phải trỏ tới file JSON.");
-    return `${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
+if (!username || !password) throw new Error("Thiếu MB_USERNAME hoặc MB_PASSWORD");
+
+const mb = new MB({ username, password });
+const CHECK_INTERVAL = 60 * 1000;
+const TIME_ZONE = "Asia/Ho_Chi_Minh";
+
+function sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function getTransactions(job: HistoryJob, lastCompleted?: string) {
-    const version = await getFileVersion(job.path);
-    if (version === lastCompleted) return;
-    return { version, transactions: getTransactionsHistory(job.path, job.outputs.accountNumber) };
+function getToday(): string {
+    return new Intl.DateTimeFormat("en-GB", {
+        timeZone: TIME_ZONE, day: "2-digit", month: "2-digit", year: "numeric",
+    }).format(new Date());
 }
 
-async function runOnce(job: HistoryJob, lastCompleted?: string): Promise<string | undefined> {
-    const snapshot = await getTransactions(job, lastCompleted);
-    if (!snapshot) return lastCompleted;
-
-    console.log(`Kiểm tra file VCB lúc ${new Date().toLocaleString("vi-VN", { timeZone })}`);
-    const { version, transactions } = snapshot;
-    const { console: showConsole, webhook, bots } = job.outputs;
-    if (showConsole) printVcbHistory(transactions);
-
-    const webhookSent = !webhook || await sendHistoryWebhooks(transactions, webhook, job.webhookReceipts);
-    const botsSent = !bots || await notifyBots(transactions, bots);
-    return webhookSent && botsSent ? version : undefined;
-}
-
-async function loop(job: HistoryJob): Promise<void> {
-    const controller = new AbortController();
-    const stop = () => controller.abort();
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
-
-    console.log("Worker VCB đang kiểm tra file lịch sử mỗi 60 giây.");
-    let lastCompleted: string | undefined;
-    try {
-        while (!controller.signal.aborted) {
-            try {
-                const completed = await runOnce(job, lastCompleted);
-                if (completed) lastCompleted = completed;
-                else console.warn("Còn đầu ra VCB chưa hoàn tất. Sẽ thử lại ở vòng sau.");
-            } catch (error) {
-                const message = (error as NodeJS.ErrnoException).code === "ENOENT"
-                    ? "Đang chờ file lịch sử VCB."
-                    : error instanceof Error ? error.message : "Không xử lý được lịch sử VCB.";
-                console.warn(`${message} Sẽ thử lại ở vòng sau.`);
+async function getTodayTransactions(): Promise<MbTransaction[]> {
+    // When configured, query the exact receiving account directly. MB business
+    // accounts can be omitted from getBalance() even though history is accessible.
+    const numbers = [receiverAccount];
+    const today = getToday();
+    const result: MbTransaction[] = [];
+    for (const number of numbers) {
+        try {
+            console.log(`🔎 Truy vấn lịch sử MB: ****${number.slice(-4)}`);
+            const transactions = await mb.getTransactionsHistory({
+                accountNumber: number,
+                fromDate: today,
+                toDate: today,
+            });
+            if (!Array.isArray(transactions)) throw new Error("Invalid transaction history");
+            for (const tx of transactions) {
+                result.push({
+                    accountNumber: number,
+                    transactionDate: tx.transactionDate ?? null,
+                    creditAmount: tx.creditAmount ?? null,
+                    debitAmount: tx.debitAmount ?? null,
+                    transactionDesc: tx.transactionDesc ?? "",
+                    refNo: tx.refNo ?? null,
+                });
             }
-            await sleep(controller.signal);
+        } catch {
+            console.error(`❌ Không lấy được lịch sử ****${number.slice(-4)}; sẽ thử lại vòng sau.`);
         }
-    } catch (error) {
-        if (!controller.signal.aborted) throw error;
-    } finally {
-        process.off("SIGINT", stop);
-        process.off("SIGTERM", stop);
+    }
+    return result;
+}
+
+async function runOnce(): Promise<void> {
+    console.log(`\n🔍 Kiểm tra MB: ${new Date().toLocaleString("vi-VN", { timeZone: TIME_ZONE })}`);
+    try {
+        const transactions = await getTodayTransactions();
+        if (deliveryConfig.showConsole) printMbHistory(transactions, "Lịch sử MB hôm nay");
+        const paymentsForBots: PaymentTransaction[] = [];
+        let sent = 0;
+        let recorded = 0;
+        for (const tx of transactions) {
+            const amount = Number(tx.creditAmount ?? 0);
+            if (!Number.isFinite(amount) || amount <= 0) continue; // Không gửi tiền ra.
+            sent++;
+            const payment = normalizeMbPayment(tx);
+            if (!payment) continue;
+            if (deliveryConfig.bots) paymentsForBots.push(payment);
+            if (await sendPaymentToCiCi(payment, deliveryConfig)) recorded++;
+        }
+        console.log(`📊 Giao dịch tiền vào: ${sent} | Server xác nhận đã ghi nhận/đối soát: ${recorded}`);
+        if (deliveryConfig.bots) await notifyBots(paymentsForBots, deliveryConfig.bots);
+    } catch {
+        console.error("❌ Lỗi vòng kiểm tra MB; sẽ thử lại vòng sau.");
     }
 }
 
-void (async () => {
-    const args = process.argv.slice(2);
-    const once = args.at(-1) === "--once";
-    const job = prepareHistory(once ? args.slice(0, -1) : args, usage, { name: "vcb_bank_1", bank: "VCBBANK" });
-    if (!job) return;
-
-    if (once) {
-        if (!await runOnce(job)) process.exitCode = 1;
-    } else {
-        await loop(job);
+async function loop(): Promise<void> {
+    console.log("🏦 CICI MB PAYMENT SERVICE | 60 giây | Chống trùng: CiCi Billing Database");
+    console.log(`Tài khoản nhận: ****${receiverAccount.slice(-4)} | Truy vấn trực tiếp`);
+    // Không chạy nhiều vòng chồng nhau. CiCi chịu trách nhiệm chống cộng tiền trùng.
+    while (true) {
+        await runOnce();
+        await sleep(CHECK_INTERVAL);
     }
-})().catch(error => {
-    console.error(error instanceof Error ? error.message : "Worker VCB dừng do lỗi.");
-    process.exitCode = 1;
+}
+
+loop().catch(() => {
+    console.error("❌ Worker MB dừng do lỗi nghiêm trọng.");
+    process.exit(1);
 });

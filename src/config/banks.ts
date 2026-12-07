@@ -118,6 +118,8 @@ function activeMbGateway(config: Record<string, unknown>) {
     });
     const enabled = gateways.filter(gateway => gateway.enabled === true &&
         !(gateway.type === "VCBBANK" && gateway.source === "file"));
+
+        
     if (enabled.length === 0) return null;
     if (enabled.length !== 1 || enabled[0].type !== "MBBANK") {
         throw new Error("Worker phiên bản này hỗ trợ một gateway MBBANK đang bật.");
