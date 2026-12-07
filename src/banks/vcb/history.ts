@@ -1,9 +1,9 @@
 import type { PaymentTransaction } from "../../payments/transaction";
-import { printHistory, readHistory } from "../../tools/preview-mb-history.cjs";
+import { printHistory, readHistory } from "../../history/records.cjs";
 import { normalizeVcbPayment } from "./payment";
 
 export function getTransactionsHistory(path: string, accountNumber?: string): PaymentTransaction[] {
-    const rows = readHistory(path, true);
+    const rows = readHistory(path, ["payments", "transactions"]);
     if (!accountNumber && rows.some(row => row.CD === "+" && row.account_receiver == null &&
         row.accountNumber == null && !Object.hasOwn(row, "gate"))) {
         throw new Error("File VCB gốc cần số tài khoản nhận. Cấu hình accountEnv của gateway VCB.");

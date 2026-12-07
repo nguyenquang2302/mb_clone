@@ -1,6 +1,17 @@
 # Cấu hình worker thanh toán CiCi
 
-`src/main.ts` là điểm chạy worker hiện tại. Dữ liệu giao dịch MB được kiểm tra và chuẩn hóa trong `src/banks/mb/payment.ts`. Phần gửi sang CiCi nằm tại `src/delivery/cici.ts`.
+`src/main.ts` là điểm chạy worker MB và lệnh nhập file `--history`. Lệnh `worker:vcb` chạy riêng worker VCB.
+
+| Thư mục | Nội dung |
+| --- | --- |
+| `src/banks/mb/` | Worker MB, xử lý lịch sử và chuẩn hóa giao dịch |
+| `src/banks/vcb/` | Worker VCB, đọc lịch sử JSON và chuẩn hóa giao dịch |
+| `src/history/` | Đọc file, định dạng bảng và điều phối các đầu ra khi nhập lịch sử |
+| `src/config/` | Đọc cấu hình gateway từ YAML và biến môi trường |
+| `src/delivery/` | Gửi webhook, Telegram, Discord và ghi nhận các lần gửi thành công |
+| `src/tools/` | Lệnh xem trước và nhập file giao dịch từ terminal |
+
+MB và VCB đều có `worker.ts`, `history.ts` và `payment.ts`. Các lệnh hiện có tiếp tục dùng cùng tham số và file cấu hình.
 
 ## Nâng cấp MB hiện có
 
@@ -14,7 +25,7 @@ Giữ lệnh chạy của Windows Service và các biến `CICI_MB_ACCOUNT_NUMBE
 
 `outputs.console: true` in bảng giao dịch khi worker đã nhận kết quả. Bảng chỉ hiển thị bốn số cuối của tài khoản. Mặc định worker ẩn bảng. Với `outputs.webhook: false`, dùng `main.ts --history` để in dữ liệu từ file JSON đã có.
 
-Bản này chạy một gateway `MBBANK`. Có thể lưu khai báo VCB hoặc TPBank ở trạng thái tắt để chuẩn bị mở rộng. Nếu mọi gateway đều tắt, worker kết thúc sau khi đọc cấu hình.
+Worker MB chạy với một gateway `MBBANK`. Có thể bật gateway VCB có `source: file` trong cùng file cấu hình. Nếu mọi gateway của worker MB đều tắt, worker kết thúc sau khi đọc cấu hình.
 
 Worker CiCi gửi tới đường dẫn `/api/mb/payment` qua HTTPS hoặc HTTP loopback nếu cùng máy CiCi Server. Với CA nội bộ, đặt `NODE_EXTRA_CA_CERTS` trong môi trường dịch vụ trước lúc Node khởi động. CiCi chịu trách nhiệm chống cộng ví hoặc thanh toán trùng. Khi gửi lặp, worker giữ nguyên mã giao dịch.
 

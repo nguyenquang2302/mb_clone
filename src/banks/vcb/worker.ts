@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { notifyBots } from "../../delivery/bots";
 import { sendHistoryWebhooks } from "../../delivery/cici";
-import { prepareHistory, type HistoryJob } from "../../tools/process-history";
+import { prepareHistory, type HistoryJob } from "../../history/process";
 import { getTransactionsHistory, printVcbHistory } from "./history";
 
 const checkIntervalMs = 60_000;
