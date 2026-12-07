@@ -1,18 +1,12 @@
-import * as https from 'https';
-import * as crypto from 'crypto';
-import { Injectable } from '@nestjs/common';
-import { v4 as uuidv4 } from 'uuid';
-import * as moment from 'moment-timezone';
+import * as https from 'node:https';
+import * as crypto from 'node:crypto';
+import { randomUUID as uuidv4 } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 
-import { GateType, Payment } from '../../gate.interface';
-import { Gate } from '../../gates.services';
-import { HttpsProxyAgent } from 'https-proxy-agent';
-import { sleep } from 'src/shards/helpers/sleep';
-import { VCBLoginDto, TransactionDto } from './vcb.bank.type';
-import { Encrypt } from './encrypt';
-import { axios } from 'src/shards/helpers/axios';
+import { Gate, GateType, type Payment, axios, moment, HttpsProxyAgent } from '../../../modules/vcb-live/src/compat';
+import type { VCBLoginDto, TransactionDto } from '../../../modules/vcb-live/src/types';
+import { Encrypt } from '../../../modules/vcb-live/src/encrypt';
 
-@Injectable()
 export class VCB extends Gate {
   private encrypt = new Encrypt();
   private sessionId: string | null = null;
@@ -147,6 +141,7 @@ export class VCB extends Gate {
       // PostingTime: '050359',
       const getDate = (PostingDate: string, PostingTime: string): Date => {
         const time = PostingTime.match(/.{1,2}/g);
+        if (!time) throw new Error('Invalid posting time');
         return moment
           .tz(
             PostingDate + ' ' + time.join(':'),
@@ -169,10 +164,11 @@ export class VCB extends Gate {
 
       return payments;
     } catch (error) {
-      console.error('Error while fetching transaction history:', error);
+      console.error('Error while fetching transaction history');
+      const message = error instanceof Error ? error.message : '';
 
       if (
-        error.message.includes(
+        message.includes(
           'Client network socket disconnected before secure TLS connection was established',
         )
       ) {
