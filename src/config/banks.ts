@@ -287,27 +287,34 @@ export function loadNamedHistoryGateway(name: string, workingDirectory = process
 
 // A single immutable startup plan. Workers receive their resolved settings;
 // they never read YAML or environment variables themselves.
-export interface MbGatewayJob {
+export interface BaseGatewayJob {
     name: string;
-    bank: "MBBANK";
-    accountNumber: string;
-    username: string;
-    password: string;
+    bank: PaymentBank;
+    accountNumber?: string;
     intervalMs: number;
     showConsole: boolean;
-    webhook?: MbDeliveryConfig;
+    webhook?: HistoryWebhookTarget;
     bots?: BotDeliveryConfig;
     botConfigError?: string;
 }
 
-export interface VcbFileGatewayJob {
-    name: string;
+export interface MbGatewayJob extends BaseGatewayJob {
+    bank: "MBBANK";
+    accountNumber: string;
+    username: string;
+    password: string;
+    webhook?: MbDeliveryConfig;
+}
+
+export interface VcbGatewayJob extends BaseGatewayJob {
     bank: "VCBBANK";
+    source: "file";
     path: string;
-    intervalMs: number;
-    outputs: HistoryOutputs & { bank: "VCBBANK"; accountNumber?: string };
     webhookReceipts?: string;
 }
+
+// Compatibility alias for existing file-based entrypoints.
+export type VcbFileGatewayJob = VcbGatewayJob;
 
 export type GatewayJob = MbGatewayJob | VcbFileGatewayJob;
 export interface GatewayPlan {
@@ -382,15 +389,15 @@ export function loadGatewayPlan(workingDirectory = process.cwd(),
                 const accountNumber = historyAccount(variables, gateway);
                 const outputs = resolveHistoryOutputs(variables, workingDirectory, config, gateway, defaults, accountNumber);
                 job = {
-                    name, bank: "VCBBANK", path: resolve(workingDirectory, gateway.historyPath),
+                    name, bank: "VCBBANK", source: "file", path: resolve(workingDirectory, gateway.historyPath),
                     intervalMs: gatewayInterval(gateway.intervalSec),
-                    outputs: { ...outputs, bank: "VCBBANK", accountNumber },
+                    accountNumber, showConsole: outputs.console, webhook: outputs.webhook, bots: outputs.bots,
                     webhookReceipts: outputs.webhook ? outputs.bots?.receiptsPath ?? deliveryReceiptsPath(workingDirectory, variables) : undefined,
                 };
             } else {
                 throw new Error("Chưa có worker được hỗ trợ cho type/source này.");
             }
-            const account = job.bank === "MBBANK" ? job.accountNumber : job.outputs.accountNumber;
+            const account = job.accountNumber;
             const key = account ? job.bank + ":" + account : undefined;
             if (key && seen.has(key)) throw new Error("Tài khoản nhận đã được một gateway khác quản lý.");
             if (key) seen.add(key);

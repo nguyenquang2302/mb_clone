@@ -170,3 +170,7 @@ pnpm exec tsx .\src\main.ts --check-config
 ```
 
 Các entrypoint worker riêng không nhận tham số. `worker:vcb` dùng `historyPath` của gateway trong YAML.
+
+## Worker dùng chung
+
+`src/banks/worker.ts` quản lý vòng lặp, chu kỳ, console, kiểm tra ngân hàng/tài khoản và thông báo. MB và VCB nhận cấu hình đã được Main kiểm tra qua `BaseGatewayJob`; mỗi worker có adapter đọc giao dịch và gửi webhook riêng, bảo toàn cơ chế chống trùng hiện có. VCB vẫn dùng dữ liệu giao dịch từ file; thay đổi này không bổ sung xác thực ngân hàng trực tiếp. Không chỉnh sửa `MB.ts`, `VCB.ts` hay `encrypt.ts`.

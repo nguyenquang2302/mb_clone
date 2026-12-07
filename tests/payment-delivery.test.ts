@@ -9,6 +9,7 @@ import { normalizeMbPayment } from "../src/banks/mb/payment";
 import { normalizeVcbPayment } from "../src/banks/vcb/payment";
 import { normalizeVcbHistory } from "../src/banks/vcb/history";
 import { runGatewayPlan } from "../src/gateways";
+import { processPaymentBatch } from "../src/banks/worker";
 import { loadMbDeliveryConfig, loadMbHistoryOutputs, loadNamedHistoryGateway, loadGatewayPlan } from "../src/config/banks";
 import { loadPaymentEnvironment } from "../src/config/environment";
 import { deliveryReceiptKey, openDeliveryReceipts } from "../src/delivery/receipts";
@@ -460,4 +461,36 @@ gateways:
         if (job.name === "mb1") throw new Error("fixture failure");
     });
     assert.deepEqual(started, ["mb1", "mb2", "vcb1"]);
+});
+
+test("shared worker rejects wrong bank and account and completes only after delivery succeeds", async () => {
+    const payment = normalizeVcbPayment({
+        gate: "VCBBANK", transaction_id: "VCB-FIXTURE", account_receiver: "000123456789",
+        amount: 10000, content: "fixture", date: "2026-12-06T10:30:00+07:00",
+    });
+    assert.ok(payment);
+    const job = {
+        name: "vcb", bank: "VCBBANK" as const, accountNumber: payment.recipientAccount,
+        intervalMs: 60000, showConsole: false,
+        webhook: { endpoint: new URL("https://example.invalid") },
+    };
+    let complete = 0;
+    let accept = false;
+    const source = {
+        async read() { return undefined; },
+        async deliverWebhook(payments: readonly import("../src/payments/transaction").PaymentTransaction[]) {
+            assert.deepEqual(payments, [payment]);
+            return accept;
+        },
+    };
+    const batch = {
+        payments: [payment, { ...payment, bank: "MBBANK" as const },
+            { ...payment, recipientAccount: "000123456790" }],
+        complete: () => { complete++; },
+    };
+    assert.equal(await processPaymentBatch(job, source, batch), false);
+    assert.equal(complete, 0);
+    accept = true;
+    assert.equal(await processPaymentBatch(job, source, batch), true);
+    assert.equal(complete, 1);
 });

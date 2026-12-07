@@ -1,29 +1,28 @@
 import { stat } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
-import type { VcbFileGatewayJob } from "../../config/banks";
-import { notifyBots } from "../../delivery/bots";
+import type { VcbGatewayJob } from "../../config/banks";
 import { sendHistoryWebhooks } from "../../delivery/cici";
+import { runPaymentWorker } from "../worker";
 import { getTransactionsHistory, printVcbHistory } from "./history";
 
-// Only consumes supplied transaction files; no bank login/network access.
-export async function runVcbWorker(job: VcbFileGatewayJob, signal: AbortSignal): Promise<void> {
+// VCB uses the same worker lifecycle and output pipeline as MB.
+// The supplied transaction-file adapter remains independent of bank authentication.
+export async function runVcbWorker(job: VcbGatewayJob, signal: AbortSignal): Promise<void> {
     let lastCompleted: string | undefined;
-    while (!signal.aborted) {
-        try {
+    await runPaymentWorker(job, signal, {
+        async read() {
             const file = await stat(job.path);
             if (!file.isFile()) throw new Error("Đường dẫn lịch sử VCB phải là file JSON.");
             const version = [file.dev, file.ino, file.size, file.mtimeMs, file.ctimeMs].join(":");
-            if (version !== lastCompleted) {
-                const transactions = getTransactionsHistory(job.path, job.outputs.accountNumber);
-                const { console: showConsole, webhook, bots } = job.outputs;
-                if (showConsole) printVcbHistory(transactions);
-                const webhookSent = !webhook || await sendHistoryWebhooks(transactions, webhook, job.webhookReceipts);
-                const botsSent = !bots || await notifyBots(transactions, bots);
-                if (webhookSent && botsSent) lastCompleted = version;
-            }
-        } catch {
-            console.warn("Không xử lý được file lịch sử VCB; sẽ thử lại vòng sau.");
-        }
-        if (!signal.aborted) await delay(job.intervalMs, undefined, { signal });
-    }
+            if (version === lastCompleted) return;
+            const payments = getTransactionsHistory(job.path, job.accountNumber);
+            return {
+                payments,
+                preview: () => printVcbHistory(payments),
+                complete: () => { lastCompleted = version; },
+            };
+        },
+        async deliverWebhook(payments) {
+            return !job.webhook || await sendHistoryWebhooks(payments, job.webhook, job.webhookReceipts);
+        },
+    });
 }
