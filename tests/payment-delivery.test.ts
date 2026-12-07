@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { normalizeMbPayment } from "../src/banks/mb/payment";
 import { normalizeVcbPayment } from "../src/banks/vcb/payment";
+import { VCB } from "../src/banks/vcb/VCB";
 import { loadMbDeliveryConfig, loadMbHistoryOutputs, loadNamedHistoryGateway } from "../src/config/banks";
 import { loadPaymentEnvironment } from "../src/config/environment";
 import { deliveryReceiptKey, openDeliveryReceipts } from "../src/delivery/receipts";
@@ -410,4 +411,23 @@ test("retries failed VCB webhooks without replaying successful deliveries", asyn
     assert.equal(await sendHistoryWebhooks(payments, target, receiptsPath), true);
     assert.equal(await sendHistoryWebhooks(payments, target, receiptsPath), true);
     assert.deepEqual(sentIds, ["VCB-FIRST", "VCB-SECOND", "VCB-SECOND"]);
+});
+
+test("VCB offline adapter normalizes Payment Service rows without network access", () => {
+    const account = "000123456789";
+    const row = {
+        CD: "+", curCode: "VND", Reference: "DEMO-001",
+        Amount: "15,000", Description: "fixture",
+        PostingDate: "2026-12-06", PostingTime: "083000",
+    };
+    assert.deepEqual(new VCB(account).getHistory([row, { ...row, CD: "-" }]), [{
+        bank: "VCBBANK",
+        transactionId: "vcbbank-DEMO-001",
+        recipientAccount: account,
+        amountVnd: 15000,
+        content: "fixture",
+        sourceDate: "2026-12-06T01:30:00.000Z",
+    }]);
+    assert.throws(() => new VCB().getHistory([row]), /accountEnv/);
+    assert.deepEqual(new VCB(account).getHistory([{ ...row, accountNumber: "999999999" }]), []);
 });
