@@ -5,5 +5,5 @@ if (mode === "--history") {
         runHistory(args, 'npx tsx src/main.ts --history "đường dẫn file JSON" [--gateway tên-gateway]'),
     );
 } else {
-    require("./banks/mb/worker");
+    void import("./gateways").then(({ launchGateways }) => launchGateways());
 }

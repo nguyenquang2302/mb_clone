@@ -116,12 +116,9 @@ function activeMbGateway(config: Record<string, unknown>) {
         }
         return gateway;
     });
-    const enabled = gateways.filter(gateway => gateway.enabled === true &&
-        !(gateway.type === "VCBBANK" && gateway.source === "file"));
-
-        
+    const enabled = gateways.filter(gateway => gateway.enabled === true && gateway.type === "MBBANK");
     if (enabled.length === 0) return null;
-    if (enabled.length !== 1 || enabled[0].type !== "MBBANK") {
+    if (enabled.length !== 1) {
         throw new Error("Worker phiên bản này hỗ trợ một gateway MBBANK đang bật.");
     }
 
@@ -285,4 +282,122 @@ export function loadNamedHistoryGateway(name: string, workingDirectory = process
     const accountNumber = bank === "VCBBANK" && active
         ? outputs.webhook?.accountNumber ?? historyAccount(variables, gateway) : undefined;
     return { ...outputs, bank, accountNumber };
+}
+
+
+// A single immutable startup plan. Workers receive their resolved settings;
+// they never read YAML or environment variables themselves.
+export interface MbGatewayJob {
+    name: string;
+    bank: "MBBANK";
+    accountNumber: string;
+    username: string;
+    password: string;
+    intervalMs: number;
+    showConsole: boolean;
+    webhook?: MbDeliveryConfig;
+    bots?: BotDeliveryConfig;
+    botConfigError?: string;
+}
+
+export interface VcbFileGatewayJob {
+    name: string;
+    bank: "VCBBANK";
+    path: string;
+    intervalMs: number;
+    outputs: HistoryOutputs & { bank: "VCBBANK"; accountNumber?: string };
+    webhookReceipts?: string;
+}
+
+export type GatewayJob = MbGatewayJob | VcbFileGatewayJob;
+export interface GatewayPlan {
+    jobs: GatewayJob[];
+    errors: { name: string; message: string }[];
+}
+
+function gatewayInterval(value: unknown): number {
+    if (value === undefined) return 60_000;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 86400) {
+        throw new Error("intervalSec phải là số nguyên từ 1 đến 86400.");
+    }
+    return value * 1000;
+}
+
+function mbGatewayJob(name: string, gateway: Record<string, unknown>, config: Record<string, unknown> | undefined,
+    variables: NodeJS.ProcessEnv, workingDirectory: string, flags: OutputFlags): MbGatewayJob {
+    const accountNumber = historyAccount(variables, gateway);
+    if (!accountNumber) throw new Error("Thiếu accountEnv.");
+    const target = flags.webhook && config ? namedTarget(config.webhooks, gateway.webhook, "webhooks") : legacy;
+    const webhook = flags.webhook ? resolveDelivery(variables, gateway.accountEnv, target.urlEnv, target.tokenEnv) : undefined;
+    const userKey = gateway.usernameEnv ?? "MB_USERNAME";
+    const passwordKey = gateway.passwordEnv ?? "MB_PASSWORD";
+    const username = readEnv(variables, userKey, "usernameEnv");
+    readEnv(variables, passwordKey, "passwordEnv");
+    const password = variables[passwordKey as string]!;
+    const job: MbGatewayJob = {
+        name, bank: "MBBANK", accountNumber, username, password,
+        intervalMs: gatewayInterval(gateway.intervalSec), showConsole: flags.console, webhook,
+    };
+    if (config) {
+        try { job.bots = botTargets(variables, workingDirectory, config, gateway, flags); }
+        catch (error) {
+            job.botConfigError = error instanceof Error ? error.message : "Cấu hình bot không hợp lệ.";
+        }
+    }
+    return job;
+}
+
+export function loadGatewayPlan(workingDirectory = process.cwd(),
+    variables = loadPaymentEnvironment(workingDirectory)): GatewayPlan {
+    const config = readBankConfiguration(variables, workingDirectory);
+    const jobs: GatewayJob[] = [];
+    const errors: GatewayPlan["errors"] = [];
+    if (!config) {
+        try {
+            jobs.push(mbGatewayJob("mb_bank_1", legacy, undefined, variables, workingDirectory,
+                { ...historyDefaults, console: false, webhook: true }));
+        } catch (error) {
+            errors.push({ name: "mb_bank_1", message: error instanceof Error ? error.message : "Cấu hình không hợp lệ." });
+        }
+        return { jobs, errors };
+    }
+    if (!record(config.gateways)) throw new Error("Cấu hình ngân hàng cần khối gateways.");
+    const defaults = readOutputs(config.outputs, historyDefaults);
+    const seen = new Set<string>();
+    for (const [name, gateway] of Object.entries(config.gateways)) {
+        try {
+            if (!record(gateway) || typeof gateway.type !== "string" || typeof gateway.enabled !== "boolean") {
+                throw new Error("Gateway cần type và enabled hợp lệ.");
+            }
+            if (!gateway.enabled) continue;
+            const flags = readOutputs(gateway.outputs, defaults);
+            if (!flags.console && !flags.webhook && !flags.telegram && !flags.discord) continue;
+            let job: GatewayJob;
+            if (gateway.type === "MBBANK") {
+                job = mbGatewayJob(name, gateway, config, variables, workingDirectory, flags);
+            } else if (gateway.type === "VCBBANK" && gateway.source === "file") {
+                if (typeof gateway.historyPath !== "string" || !gateway.historyPath.trim()) {
+                    throw new Error("VCB source: file cần historyPath.");
+                }
+                const accountNumber = historyAccount(variables, gateway);
+                const outputs = resolveHistoryOutputs(variables, workingDirectory, config, gateway, defaults, accountNumber);
+                job = {
+                    name, bank: "VCBBANK", path: resolve(workingDirectory, gateway.historyPath),
+                    intervalMs: gatewayInterval(gateway.intervalSec),
+                    outputs: { ...outputs, bank: "VCBBANK", accountNumber },
+                    webhookReceipts: outputs.webhook ? outputs.bots?.receiptsPath ?? deliveryReceiptsPath(workingDirectory, variables) : undefined,
+                };
+            } else {
+                throw new Error("Chưa có worker được hỗ trợ cho type/source này.");
+            }
+            const account = job.bank === "MBBANK" ? job.accountNumber : job.outputs.accountNumber;
+            const key = account ? job.bank + ":" + account : undefined;
+            if (key && seen.has(key)) throw new Error("Tài khoản nhận đã được một gateway khác quản lý.");
+            if (key) seen.add(key);
+            jobs.push(job);
+        } catch (error) {
+            errors.push({ name, message: error instanceof Error ? error.message : "Cấu hình không hợp lệ." });
+        }
+    }
+    return { jobs, errors };
 }

@@ -1,1 +1,2 @@
-import "./banks/mb/worker";
+import { launchGateways } from "./gateways";
+launchGateways("MBBANK");

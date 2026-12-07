@@ -1,6 +1,6 @@
 # Cấu hình worker thanh toán CiCi
 
-`src/main.ts` là điểm chạy worker MB và lệnh nhập file `--history`. Lệnh `worker:vcb` chạy riêng worker VCB.
+`src/main.ts` đọc cấu hình một lần, chạy đồng thời các gateway MB và VCB nguồn file đang bật, và giữ lệnh nhập file `--history`.
 
 | Thư mục | Nội dung |
 | --- | --- |
@@ -25,7 +25,7 @@ Giữ lệnh chạy của Windows Service và các biến `CICI_MB_ACCOUNT_NUMBE
 
 `outputs.console: true` in bảng giao dịch khi worker đã nhận kết quả. Bảng chỉ hiển thị bốn số cuối của tài khoản. Mặc định worker ẩn bảng. Với `outputs.webhook: false`, dùng `main.ts --history` để in dữ liệu từ file JSON đã có.
 
-Worker MB chạy với một gateway `MBBANK`. Có thể bật gateway VCB có `source: file` trong cùng file cấu hình. Nếu mọi gateway của worker MB đều tắt, worker kết thúc sau khi đọc cấu hình.
+Main chạy mọi gateway MBBANK hợp lệ và VCBBANK có source: file. Mỗi gateway nhận cấu hình riêng. Gateway lỗi không làm dừng các gateway khác. Không khởi động gateway VCB trực tiếp ngân hàng.
 
 Worker CiCi gửi tới đường dẫn `/api/mb/payment` qua HTTPS hoặc HTTP loopback nếu cùng máy CiCi Server. Với CA nội bộ, đặt `NODE_EXTRA_CA_CERTS` trong môi trường dịch vụ trước lúc Node khởi động. CiCi chịu trách nhiệm chống cộng ví hoặc thanh toán trùng. Khi gửi lặp, worker giữ nguyên mã giao dịch.
 
@@ -116,7 +116,7 @@ Bot gửi giao dịch tiền vào hợp lệ, hiển thị số tiền, mã giao
 
 ## Đọc file lịch sử VCB
 
-Worker VCB dùng `getTransactionsHistory()` trong `src/banks/vcb/history.ts` để đọc file. `src/banks/vcb/VCB.ts` là lớp xử lý lịch sử giao dịch ngoại tuyến; kiểu dữ liệu giao dịch từ Payment Service nằm trong `vcb.bank.type.ts`. Lớp này dùng bộ chuẩn hóa hiện có, không đăng nhập, không kết nối ngân hàng và không tự gửi webhook.
+Worker VCB dùng `getTransactionsHistory()` trong `src/banks/vcb/history.ts` để đọc file. Worker VCB dùng bộ chuẩn hóa dữ liệu file độc lập, không import lớp VCB thử nghiệm và không đăng nhập ngân hàng.
 
 1. Trong `config/banks.yml`, thêm mục `vcb_bank_1` từ file mẫu và đặt `enabled: true`. `source: file` cho phép lưu mục VCB cùng cấu hình worker MB.
 2. Đặt `CICI_VCB_ACCOUNT_NUMBER` trong `.env` để gắn các bản ghi VCB gốc với tài khoản nhận. Giữ số 0 đầu tài khoản. Nếu chỉ nhập bản ghi đã chuẩn hóa có `account_receiver`, có thể lược bỏ `accountEnv` khỏi gateway.
@@ -153,3 +153,12 @@ Bộ nhập nhận mảng giao dịch hoặc đối tượng chứa mảng `tran
 ```
 
 Bộ nhập xử lý giao dịch tiền vào, lấy giờ phát sinh theo giờ Việt Nam và đặt mã gốc thành `vcbbank-DEMO-001`. Với mảng `payments` đã chuẩn hóa, bộ nhập giữ nguyên `transaction_id` của bản ghi `gate: "VCBBANK"`. [Payment Service](https://gitlab.com/nhayhoc/payment-service)
+
+
+## Chạy tập trung
+
+```powershell
+pnpm exec tsx .\src\main.ts
+```
+
+Main đọc YAML và .env đúng một lần. Không có YAML thì giữ các biến MB cũ. Để chạy nhiều tài khoản MB, tạo các gateway có tên khác nhau và trỏ accountEnv, usernameEnv, passwordEnv tới biến môi trường riêng. Không cấu hình trùng tài khoản. Mỗi gateway có intervalSec riêng (mặc định 60). Các đầu ra được kế thừa từ outputs và có thể ghi đè theo gateway. VCB chỉ hỗ trợ source: file với historyPath. Nếu gateway lỗi cấu hình hoặc chưa có worker được hỗ trợ, main ghi lỗi riêng và vẫn khởi động các gateway hợp lệ. Ctrl+C dừng các vòng lặp. Các entrypoint mb-payment-worker.ts và vcb-payment-worker.ts vẫn chạy theo từng loại nếu cần; không chạy trùng với main.

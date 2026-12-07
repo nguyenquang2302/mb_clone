@@ -9,6 +9,9 @@ gateways:
     type: MBBANK
     enabled: true
     accountEnv: CICI_MB_ACCOUNT_NUMBER
+    usernameEnv: MB_USERNAME
+    passwordEnv: MB_PASSWORD
+    intervalSec: 60
     webhook: cici_mb
     telegram: telegram_staff
     discord: discord_staff
@@ -16,6 +19,8 @@ gateways:
   vcb_bank_1:
     type: VCBBANK
     source: file
+    historyPath: ./history/vcb.json
+    intervalSec: 60
     enabled: false
     accountEnv: CICI_VCB_ACCOUNT_NUMBER
     webhook: cici_vcb

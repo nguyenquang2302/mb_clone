@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { normalizeMbPayment } from "../src/banks/mb/payment";
 import { normalizeVcbPayment } from "../src/banks/vcb/payment";
-import { VCB } from "../src/banks/vcb/VCB";
-import { loadMbDeliveryConfig, loadMbHistoryOutputs, loadNamedHistoryGateway } from "../src/config/banks";
+import { normalizeVcbHistory } from "../src/banks/vcb/history";
+import { runGatewayPlan } from "../src/gateways";
+import { loadMbDeliveryConfig, loadMbHistoryOutputs, loadNamedHistoryGateway, loadGatewayPlan } from "../src/config/banks";
 import { loadPaymentEnvironment } from "../src/config/environment";
 import { deliveryReceiptKey, openDeliveryReceipts } from "../src/delivery/receipts";
 import { sendHistoryWebhook, sendHistoryWebhooks, sendPaymentToCiCi } from "../src/delivery/cici";
@@ -100,7 +101,7 @@ test("rejects malformed or unsupported active configuration instead of using the
 
     assert.throws(() => loadMbDeliveryConfig(input, dir), /Không đọc được/);
     writeFileSync(path, "gateways:\n  active: {type: VCBBANK, enabled: true}\n");
-    assert.throws(() => loadMbDeliveryConfig(input, dir), /một gateway MBBANK/);
+    assert.equal(loadMbDeliveryConfig(input, dir), null);
     writeFileSync(path, "gateways:\n  active: {type: MBBANK, enabled: false}\n");
     assert.equal(loadMbDeliveryConfig(input, dir), null);
     writeFileSync(path, "gateways: {}\ngateways: {}\n");
@@ -420,7 +421,7 @@ test("VCB offline adapter normalizes Payment Service rows without network access
         Amount: "15,000", Description: "fixture",
         PostingDate: "2026-12-06", PostingTime: "083000",
     };
-    assert.deepEqual(new VCB(account).getHistory([row, { ...row, CD: "-" }]), [{
+    assert.deepEqual(normalizeVcbHistory([row, { ...row, CD: "-" }], account), [{
         bank: "VCBBANK",
         transactionId: "vcbbank-DEMO-001",
         recipientAccount: account,
@@ -428,6 +429,35 @@ test("VCB offline adapter normalizes Payment Service rows without network access
         content: "fixture",
         sourceDate: "2026-12-06T01:30:00.000Z",
     }]);
-    assert.throws(() => new VCB().getHistory([row]), /accountEnv/);
-    assert.deepEqual(new VCB(account).getHistory([{ ...row, accountNumber: "999999999" }]), []);
+    assert.throws(() => normalizeVcbHistory([row]), /accountEnv/);
+    assert.deepEqual(normalizeVcbHistory([{ ...row, accountNumber: "999999999" }], account), []);
+});
+
+test("main reads all enabled gateways and isolates invalid configs", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "gateway-plan-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "banks.yml");
+    writeFileSync(path, `
+outputs: {console: true, webhook: false}
+gateways:
+  mb1: {type: MBBANK, enabled: true, accountEnv: ACCOUNT1, usernameEnv: USER1, passwordEnv: PASS1}
+  mb2: {type: MBBANK, enabled: true, accountEnv: ACCOUNT2, usernameEnv: USER2, passwordEnv: PASS2, intervalSec: 30}
+  vcb1: {type: VCBBANK, source: file, enabled: true, historyPath: vcb.json, accountEnv: VCB_ACCOUNT}
+  bad: {type: VCBBANK, source: live, enabled: true}
+  off: {type: TPBANK, enabled: false}
+`);
+    const plan = loadGatewayPlan(dir, {
+        CICI_BANK_CONFIG_PATH: path, ACCOUNT1: "000123456789", ACCOUNT2: "000123456790",
+        USER1: "fixture-1", PASS1: "fixture-1", USER2: "fixture-2", PASS2: "fixture-2",
+        VCB_ACCOUNT: "000123456791",
+    });
+    assert.deepEqual(plan.jobs.map(job => job.name), ["mb1", "mb2", "vcb1"]);
+    assert.deepEqual(plan.errors.map(error => error.name), ["bad"]);
+    assert.equal(plan.jobs[1].intervalMs, 30000);
+    const started: string[] = [];
+    await runGatewayPlan(plan, new AbortController().signal, async job => {
+        started.push(job.name);
+        if (job.name === "mb1") throw new Error("fixture failure");
+    });
+    assert.deepEqual(started, ["mb1", "mb2", "vcb1"]);
 });

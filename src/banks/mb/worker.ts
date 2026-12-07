@@ -1,35 +1,19 @@
 import MB from "./MB";
-import "dotenv/config";
 import { normalizeMbPayment, type MbTransaction } from "./payment";
-import { loadMbDeliveryConfig } from "../../config/banks";
+import type { MbGatewayJob } from "../../config/banks";
+import { setTimeout as delay } from "node:timers/promises";
 import { notifyBots } from "../../delivery/bots";
 import { sendPaymentToCiCi } from "../../delivery/cici";
 import type { PaymentTransaction } from "../../payments/transaction";
 import { printMbHistory } from "./history";
 
-// CiCi Billing FIX201 — MB Bank worker. Server là nguồn sự thật về thanh toán.
-const username = process.env.MB_USERNAME || "";
-const password = process.env.MB_PASSWORD || "";
-const loadedConfig = loadMbDeliveryConfig();
-if (loadedConfig === null) {
-    console.log("Luồng MB Bank đang tắt trong cấu hình.");
-    process.exit(0);
-}
-const deliveryConfig = loadedConfig;
-const receiverAccount = deliveryConfig.accountNumber;
-if (deliveryConfig.botConfigError) {
-    console.error(`⚠️ Thông báo bot: ${deliveryConfig.botConfigError}`);
-}
-
-if (!username || !password) throw new Error("Thiếu MB_USERNAME hoặc MB_PASSWORD");
-
+// Existing MB transaction retrieval remains unchanged; configuration is injected.
+export async function runMbWorker(deliveryConfig: MbGatewayJob, signal: AbortSignal): Promise<void> {
+const { username, password, accountNumber: receiverAccount } = deliveryConfig;
+if (deliveryConfig.botConfigError) console.error("Thông báo bot: " + deliveryConfig.botConfigError);
 const mb = new MB({ username, password });
-const CHECK_INTERVAL = 60 * 1000;
+const CHECK_INTERVAL = deliveryConfig.intervalMs;
 const TIME_ZONE = "Asia/Ho_Chi_Minh";
-
-function sleep(ms: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
 
 function getToday(): string {
     return new Intl.DateTimeFormat("en-GB", {
@@ -84,7 +68,7 @@ async function runOnce(): Promise<void> {
             const payment = normalizeMbPayment(tx);
             if (!payment) continue;
             if (deliveryConfig.bots) paymentsForBots.push(payment);
-            if (await sendPaymentToCiCi(payment, deliveryConfig)) recorded++;
+            if (deliveryConfig.webhook && await sendPaymentToCiCi(payment, deliveryConfig.webhook)) recorded++;
         }
         console.log(`📊 Giao dịch tiền vào: ${sent} | Server xác nhận đã ghi nhận/đối soát: ${recorded}`);
         if (deliveryConfig.bots) await notifyBots(paymentsForBots, deliveryConfig.bots);
@@ -94,16 +78,14 @@ async function runOnce(): Promise<void> {
 }
 
 async function loop(): Promise<void> {
-    console.log("🏦 CICI MB PAYMENT SERVICE | 60 giây | Chống trùng: CiCi Billing Database");
+    console.log("🏦 CICI MB PAYMENT SERVICE | Chống trùng: CiCi Billing Database");
     console.log(`Tài khoản nhận: ****${receiverAccount.slice(-4)} | Truy vấn trực tiếp`);
     // Không chạy nhiều vòng chồng nhau. CiCi chịu trách nhiệm chống cộng tiền trùng.
-    while (true) {
+    while (!signal.aborted) {
         await runOnce();
-        await sleep(CHECK_INTERVAL);
+        if (!signal.aborted) await delay(CHECK_INTERVAL, undefined, { signal });
     }
 }
 
-loop().catch(() => {
-    console.error("❌ Worker MB dừng do lỗi nghiêm trọng.");
-    process.exit(1);
-});
+await loop();
+}
